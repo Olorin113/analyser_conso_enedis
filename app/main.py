@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, jsonify, send_file, redirect, session
+from flask import Flask, render_template, request, jsonify, send_file, redirect
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
@@ -8,7 +8,6 @@ from datetime import datetime, time, timedelta
 import os
 import sys
 from werkzeug.utils import secure_filename
-from urllib.parse import parse_qs, urlparse
 
 # Ajouter le répertoire app au path pour les imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,15 +15,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from data_processor import ElectricityDataProcessor
 from config import Config
 from database import Database
-from enedis_api import EnedisAPI
-from enedis_oauth import EnedisOAuth
 
 app = Flask(__name__)
 app.config.from_object(Config)
 app.config['UPLOAD_FOLDER'] = 'uploads'
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB max
 app.config['ALLOWED_EXTENSIONS'] = {'csv'}
-app.secret_key = Config.SECRET_KEY  # Pour les sessions OAuth
 
 # Création du dossier uploads s'il n'existe pas
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
@@ -325,102 +321,6 @@ def check_missing_data():
             'has_missing_data': len(missing_ranges) > 0
         })
     
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-# ============== ENDPOINTS OAUTH ENEDIS ==============
-
-@app.route('/api/enedis/oauth/status', methods=['GET'])
-def enedis_oauth_status():
-    """Vérifier le statut de connexion OAuth"""
-    is_valid = EnedisOAuth.is_token_valid()
-    token_data = EnedisOAuth.load_token() if is_valid else None
-    
-    return jsonify({
-        'success': True,
-        'connected': is_valid,
-        'expires_at': token_data.get('expires_at') if token_data else None,
-        'environment': token_data.get('environment') if token_data else None
-    })
-
-@app.route('/api/enedis/oauth/authorize', methods=['POST'])
-def enedis_oauth_authorize():
-    """Authentification automatique via Client Credentials (sans interaction utilisateur)"""
-    try:
-        data = request.json
-        client_id = data.get('client_id')
-        client_secret = data.get('client_secret')
-        environment = data.get('environment', 'production')  # 'production' ou 'sandbox'
-        
-        if not all([client_id, client_secret]):
-            return jsonify({'error': 'Client ID et Client Secret requis'}), 400
-        
-        if environment not in ['production', 'sandbox']:
-            environment = 'production'
-        
-        # Sauvegarder les credentials pour réutilisation automatique
-        EnedisOAuth.save_credentials(client_id, client_secret, environment)
-        
-        # Authentification automatique via Client Credentials
-        oauth = EnedisOAuth(client_id, client_secret, environment)
-        token_data = oauth.authenticate()
-        
-        return jsonify({
-            'success': True,
-            'message': 'Authentification réussie',
-            'expires_at': token_data.get('expires_at'),
-            'environment': environment
-        })
-    
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-@app.route('/api/enedis/oauth/refresh', methods=['POST'])
-def enedis_oauth_refresh():
-    """Rafraîchir automatiquement le token avec les credentials sauvegardés"""
-    try:
-        # Charger les credentials sauvegardés
-        client_id, client_secret, environment = EnedisOAuth.load_credentials()
-        
-        if not client_id or not client_secret:
-            return jsonify({
-                'success': False,
-                'error': 'Aucun credentials sauvegardés. Veuillez configurer Client ID et Secret.'
-            }), 400
-        
-        # Ré-authentification automatique
-        oauth = EnedisOAuth(client_id, client_secret, environment)
-        token_data = oauth.authenticate()
-        
-        return jsonify({
-            'success': True,
-            'message': 'Token rafraîchi avec succès',
-            'expires_at': token_data.get('expires_at'),
-            'environment': environment
-        })
-    
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
-
-@app.route('/api/enedis/oauth/disconnect', methods=['POST'])
-def enedis_oauth_disconnect():
-    """Déconnecter et supprimer le token et les credentials"""
-    try:
-        EnedisOAuth.clear_token()
-        EnedisOAuth.clear_credentials()
-        return jsonify({
-            'success': True,
-            'message': 'Déconnecté avec succès'
-        })
     except Exception as e:
         return jsonify({
             'success': False,

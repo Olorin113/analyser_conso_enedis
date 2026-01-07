@@ -37,63 +37,19 @@
             </section>
 
             <!-- Section 1.5: Récupération API Enedis -->
+            <!-- Section: Aide pour télécharger les données Enedis -->
             <section class="card">
-                <h2>🔌 1.5. Récupérer les données depuis Enedis</h2>
-                <p>Récupère automatiquement vos données de consommation directement depuis Enedis (jusqu'à 3 ans)</p>
-                
-                <!-- Statut de connexion -->
-                <div id="enedisStatus" class="form-group">
-                    <strong>Statut:</strong> <span id="statusText">Non connecté</span>
-                    <button class="btn btn-secondary" id="disconnectEnedisBtn" style="display: none; margin-left: 10px;">
-                        🔌 Déconnecter
-                    </button>
+                <h2>💡 Comment obtenir vos données Enedis ?</h2>
+                <div style="background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+                    <ol style="margin: 0; padding-left: 20px;">
+                        <li>Connectez-vous sur <a href="https://mon-compte-particulier.enedis.fr" target="_blank"><strong>mon-compte-particulier.enedis.fr</strong></a></li>
+                        <li>Allez dans <strong>"Suivre ma consommation"</strong></li>
+                        <li>Cliquez sur <strong>"Télécharger mes données"</strong></li>
+                        <li>Choisissez la période et le format <strong>CSV</strong></li>
+                        <li>Importez le fichier ci-dessus ☝️</li>
+                    </ol>
                 </div>
-                
-                <!-- Formulaire OAuth (caché si déjà connecté) -->
-                <div id="enedisOAuthForm">
-                    <p><small>Créez une application sur <a href="https://datahub-enedis.fr" target="_blank">datahub-enedis.fr</a> pour obtenir vos identifiants</small></p>
-                    
-                    <div class="form-group">
-                        <label for="enedisEnvironment">Environnement API</label>
-                        <select id="enedisEnvironment">
-                            <option value="production">🟢 Production (gw.prd.api.enedis.fr)</option>
-                            <option value="sandbox">🟡 Sandbox/Test (gw.hml.api.enedis.fr)</option>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="enedisClientId">Client ID</label>
-                        <input type="text" id="enedisClientId" placeholder="Votre Client ID">
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="enedisClientSecret">Client Secret</label>
-                        <input type="password" id="enedisClientSecret" placeholder="Votre Client Secret">
-                    </div>
-                    
-                    <button class="btn btn-primary" id="connectEnedisBtn">
-                        🔑 Se connecter à Enedis
-                    </button>
-                </div>
-                
-                <!-- Formulaire de récupération (affiché une fois connecté) -->
-                <div id="enedisFetchForm" style="display: none;">
-                    <div class="form-group">
-                        <label for="enedisPRM">Numéro PRM (Point de Référence et Mesure)</label>
-                        <input type="text" id="enedisPRM" placeholder="14 chiffres">
-                    </div>
-                    
-                    <button class="btn btn-success" id="fetchEnedisBtn">
-                        📥 Récupérer les données Enedis
-                    </button>
-                </div>
-                
-                <div id="enedisProgress" class="hidden" style="margin-top: 15px;">
-                    <div class="progress-bar">
-                        <div class="progress-fill" id="enedisProgressBar"></div>
-                    </div>
-                    <p id="enedisProgressText">Récupération en cours...</p>
-                </div>
+                <p><small>📊 Vous pouvez télécharger jusqu'à 3 ans d'historique de consommation</small></p>
             </section>
 
             <!-- Section 2: Configuration -->
