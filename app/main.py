@@ -488,5 +488,3 @@ def enedis_oauth_disconnect():
             'success': False,
             'error': str(e)
         }), 500
-ror': str(e)
-        }), 500
