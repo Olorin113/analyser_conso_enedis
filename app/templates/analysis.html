@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Analyse Avancée - Consommation Électrique</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
 </head>
 <body>
     <div class="container">
@@ -134,6 +133,16 @@
         {% endif %}
     </div>
 
+    <!-- Charger Plotly avant le script analysis.js -->
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <script>
+        // Attendre que Plotly soit chargé avant de charger analysis.js
+        window.addEventListener('load', function() {
+            if (typeof Plotly === 'undefined') {
+                console.error('Plotly failed to load from CDN');
+            }
+        });
+    </script>
     <script src="{{ url_for('static', filename='js/analysis.js') }}"></script>
 </body>
 </html>

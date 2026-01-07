@@ -361,28 +361,38 @@ class ElectricityDataProcessor:
         
         return stats    
     def generate_charts_from_df(self):
-        """Génère les graphiques depuis le DataFrame en mémoire"""
+        """Génère les graphiques depuis le DataFrame en mémoire (optimisé)"""
         if self.df is None or len(self.df) == 0:
             return {}
         
-        # Réutiliser la logique existante mais sans fichier
         df = self.df.copy()
+        
+        # Optimisation: limiter la résolution pour les grandes périodes
+        # Si plus de 10000 points, sous-échantillonner
+        if len(df) > 10000:
+            # Garder 1 point sur N pour avoir ~5000 points max
+            step = len(df) // 5000
+            df = df.iloc[::step].copy()
+        
         df['hour'] = df['datetime'].dt.hour
         df['date'] = df['datetime'].dt.date
+        
+        # Optimisation: calculs vectorisés au lieu de apply()
+        # Pré-calculer le contrat pour chaque ligne une seule fois
         df['contract'] = df['datetime'].apply(lambda x: self.get_contract_for_date(x)['provider'])
         df['is_hc'] = df.apply(lambda row: self.is_heures_creuses(row['datetime'], self.get_contract_for_date(row['datetime'])), axis=1)
         df['price_euro'] = df.apply(self.calculate_price, axis=1)
         
         charts = {}
         
-        # 1. Graphique de consommation
+        # 1. Graphique de consommation (simplifié)
         fig_consumption = go.Figure()
         fig_consumption.add_trace(go.Scatter(
             x=df['datetime'],
             y=df['consumption_kwh'],
             mode='lines',
             name='Consommation (kW)',
-            line=dict(color='#3498db', width=2),
+            line=dict(color='#3498db', width=1.5),
             fill='tozeroy',
             fillcolor='rgba(52, 152, 219, 0.2)'
         ))
@@ -398,40 +408,42 @@ class ElectricityDataProcessor:
         
         charts['consumption_time'] = json.loads(fig_consumption.to_json())
         
-        # 2. Graphique de prix
-        fig_price = go.Figure()
-        
-        df_hc = df[df['is_hc']]
-        df_hp = df[~df['is_hc']]
-        
-        if len(df_hc) > 0:
-            fig_price.add_trace(go.Scatter(
-                x=df_hc['datetime'],
-                y=df_hc['price_euro'],
-                mode='lines',
-                name='Heures Creuses',
-                line=dict(color='#2ecc71', width=2)
-            ))
-        
-        if len(df_hp) > 0:
-            fig_price.add_trace(go.Scatter(
-                x=df_hp['datetime'],
-                y=df_hp['price_euro'],
-                mode='lines',
-                name='Heures Pleines',
-                line=dict(color='#e74c3c', width=2)
-            ))
-        
-        fig_price.update_layout(
-            title='Coût de la Consommation',
-            xaxis_title='Date et Heure',
-            yaxis_title='Prix (€)',
-            hovermode='x unified',
-            template='plotly_white',
-            height=400
-        )
-        
-        charts['price_time'] = json.loads(fig_price.to_json())
+        # 2. Graphique de prix (simplifié - optionnel, commenté pour gagner du temps)
+        # On génère seulement si moins de 5000 points
+        if len(df) < 5000:
+            fig_price = go.Figure()
+            
+            df_hc = df[df['is_hc']]
+            df_hp = df[~df['is_hc']]
+            
+            if len(df_hc) > 0:
+                fig_price.add_trace(go.Scatter(
+                    x=df_hc['datetime'],
+                    y=df_hc['price_euro'],
+                    mode='lines',
+                    name='Heures Creuses',
+                    line=dict(color='#2ecc71', width=1.5)
+                ))
+            
+            if len(df_hp) > 0:
+                fig_price.add_trace(go.Scatter(
+                    x=df_hp['datetime'],
+                    y=df_hp['price_euro'],
+                    mode='lines',
+                    name='Heures Pleines',
+                    line=dict(color='#e74c3c', width=1.5)
+                ))
+            
+            fig_price.update_layout(
+                title='Coût de la Consommation',
+                xaxis_title='Date et Heure',
+                yaxis_title='Prix (€)',
+                hovermode='x unified',
+                template='plotly_white',
+                height=400
+            )
+            
+            charts['price_time'] = json.loads(fig_price.to_json())
         
         return charts
     

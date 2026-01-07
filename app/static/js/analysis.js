@@ -32,7 +32,7 @@ filterType.addEventListener('change', (e) => {
     }
 });
 
-// Charger les années disponibles
+// Charger les années disponibles ET lancer l'analyse de la dernière semaine
 fetch('/api/stats')
     .then(response => response.json())
     .then(data => {
@@ -65,6 +65,18 @@ fetch('/api/stats')
                 yearSelect.value = currentYear;
                 monthYear.value = currentYear;
             }
+            
+            // Lancer automatiquement l'analyse de la dernière semaine
+            const today = new Date(maxDate);
+            const lastWeek = new Date(today);
+            lastWeek.setDate(today.getDate() - 7);
+            
+            // Mettre à jour les champs de date
+            document.getElementById('startDate').value = lastWeek.toISOString().split('T')[0];
+            document.getElementById('endDate').value = today.toISOString().split('T')[0];
+            
+            // Lancer l'analyse automatiquement
+            setTimeout(() => analyzeBtn.click(), 100);
         }
     });
 
@@ -131,10 +143,6 @@ function displayResults(data) {
     
     statsResults.innerHTML = `
         <div class="stat-card">
-            <h3>Points de données</h3>
-            <p class="stat-value">${data.data_points}</p>
-        </div>
-        <div class="stat-card">
             <h3>Consommation totale</h3>
             <p class="stat-value">${stats.total_consumption_kwh} kWh</p>
         </div>
@@ -160,12 +168,23 @@ function displayResults(data) {
     const chartsResults = document.getElementById('chartsResults');
     chartsResults.innerHTML = '';
     
+    // Vérifier que Plotly est chargé
+    if (typeof Plotly === 'undefined') {
+        chartsResults.innerHTML = '<div style="padding: 20px; background: #fee; color: #c00; border-radius: 8px;">⚠️ Erreur: Plotly n\'est pas chargé. Veuillez rafraîchir la page (Ctrl+F5).</div>';
+        return;
+    }
+    
     Object.entries(data.charts).forEach(([key, chartData]) => {
         const div = document.createElement('div');
         div.className = 'chart-container';
         div.id = `chart-${key}`;
         chartsResults.appendChild(div);
         
-        Plotly.newPlot(div.id, chartData.data, chartData.layout, {responsive: true});
+        try {
+            Plotly.newPlot(div.id, chartData.data, chartData.layout, {responsive: true});
+        } catch (error) {
+            console.error('Erreur Plotly:', error);
+            div.innerHTML = `<div style="padding: 20px; background: #fee; color: #c00;">⚠️ Erreur graphique: ${error.message}</div>`;
+        }
     });
 }
