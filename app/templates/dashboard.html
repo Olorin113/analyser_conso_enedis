@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Consommation Électrique</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📊 Dashboard de Consommation</h1>
+            <a href="/" class="btn btn-secondary">← Retour</a>
+        </header>
+
+        <div id="statsSection" class="stats-grid">
+            <!-- Les statistiques seront injectées ici -->
+        </div>
+
+        <div id="chartsSection">
+            <!-- Les graphiques seront injectés ici -->
+        </div>
+    </div>
+
+    <script>
+        // Récupération des données depuis sessionStorage
+        const charts = JSON.parse(sessionStorage.getItem('charts') || '{}');
+        const stats = JSON.parse(sessionStorage.getItem('stats') || '{}');
+
+        // Affichage des statistiques
+        if (Object.keys(stats).length > 0) {
+            let statsHTML = `
+                <div class="stat-card">
+                    <h3>Consommation Totale</h3>
+                    <p class="stat-value">${stats.total_consumption_kwh} kWh</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Coût Total</h3>
+                    <p class="stat-value">${stats.total_cost_euro} €</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Moyenne Journalière</h3>
+                    <p class="stat-value">${stats.avg_daily_kwh} kWh</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Coût Mensuel Estimé</h3>
+                    <p class="stat-value">${stats.estimated_monthly_cost} €</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Puissance Max</h3>
+                    <p class="stat-value">${stats.max_power_kw} kW</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Période</h3>
+                    <p class="stat-value">${stats.period_days} jours</p>
+                </div>
+            `;
+            
+            // Ajouter les stats par contrat
+            if (stats.contracts && stats.contracts.length > 0) {
+                statsHTML += '<div class="stat-card" style="grid-column: 1 / -1;"><h3>📋 Détail par contrat</h3>';
+                stats.contracts.forEach(contract => {
+                    statsHTML += `
+                        <div style="margin: 10px 0; padding: 10px; background: #f8f9fa; border-radius: 8px;">
+                            <strong>${contract.provider}</strong> (${contract.days} jours)<br>
+                            Consommation: ${contract.consumption_kwh} kWh | Coût: ${contract.cost_euro} €
+                        </div>
+                    `;
+                });
+                statsHTML += '</div>';
+            }
+            
+            document.getElementById('statsSection').innerHTML = statsHTML;
+        }
+
+        // Affichage des graphiques
+        if (Object.keys(charts).length > 0) {
+            const chartsContainer = document.getElementById('chartsSection');
+            
+            Object.entries(charts).forEach(([key, chartData]) => {
+                const div = document.createElement('div');
+                div.className = 'chart-container';
+                div.id = `chart-${key}`;
+                chartsContainer.appendChild(div);
+                
+                Plotly.newPlot(div.id, chartData.data, chartData.layout, {responsive: true});
+            });
+        }
+    </script>
+</body>
+</html>

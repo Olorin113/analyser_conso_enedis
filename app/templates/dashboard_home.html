@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Consommation Électrique</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>⚡ Dashboard - Consommation Électrique</h1>
+            <p>Vue d'ensemble de vos données</p>
+            <div style="margin-top: 15px;">
+                <a href="/configuration" class="btn btn-secondary">⚙️ Configuration</a>
+                <a href="/analysis" class="btn btn-secondary">📊 Analyses</a>
+            </div>
+        </header>
+
+        {% if has_data %}
+        <!-- Statistiques globales -->
+        <div class="card">
+            <h2>📈 Données disponibles en base</h2>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <h3>Première mesure</h3>
+                    <p class="stat-value" style="font-size: 20px;">{{ stats.first_date[:10] if stats else 'N/A' }}</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Dernière mesure</h3>
+                    <p class="stat-value" style="font-size: 20px;">{{ stats.last_date[:10] if stats else 'N/A' }}</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Total de mesures</h3>
+                    <p class="stat-value">{{ '{:,}'.format(stats.total_measurements).replace(',', ' ') if stats else 0 }}</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Consommation totale</h3>
+                    <p class="stat-value">{{ '{:,.2f}'.format(stats.total_kwh).replace(',', ' ') if stats else 0 }} kWh</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Moyenne par mesure</h3>
+                    <p class="stat-value">{{ stats.avg_kwh if stats else 0 }} kW</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Période couverte</h3>
+                    <p class="stat-value">
+                        {% if stats and stats.period_days %}
+                            {{ stats.period_days }} jours
+                        {% else %}
+                            0 jours
+                        {% endif %}
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Actions rapides -->
+        <div class="main-content">
+            <section class="card" style="text-align: center;">
+                <h2>🚀 Actions rapides</h2>
+                <p style="margin-bottom: 30px;">Que voulez-vous faire ?</p>
+                
+                <div style="display: flex; gap: 20px; justify-content: center; flex-wrap: wrap;">
+                    <a href="/configuration" class="btn btn-primary" style="flex: 1; min-width: 200px; padding: 20px; font-size: 18px;">
+                        📁 Ajouter des données<br>
+                        <small style="opacity: 0.8; font-weight: normal;">Uploader un nouveau CSV</small>
+                    </a>
+                    
+                    <a href="/analysis" class="btn btn-success" style="flex: 1; min-width: 200px; padding: 20px; font-size: 18px;">
+                        📊 Analyser par période<br>
+                        <small style="opacity: 0.8; font-weight: normal;">Filtres avancés</small>
+                    </a>
+                </div>
+            </section>
+
+            <section class="card">
+                <h2>ℹ️ Informations</h2>
+                <div style="line-height: 1.8;">
+                    <p><strong>📍 Vous êtes sur le Dashboard</strong></p>
+                    <p>Cette page affiche une vue d'ensemble de toutes vos données stockées en base.</p>
+                    
+                    <hr style="margin: 20px 0; border: none; border-top: 1px solid #ecf0f1;">
+                    
+                    <p><strong>📌 Navigation :</strong></p>
+                    <ul style="list-style: none; padding-left: 20px;">
+                        <li>⚙️ <strong>Configuration</strong> : Uploader des CSV et configurer vos contrats</li>
+                        <li>📊 <strong>Analyses</strong> : Filtrer par année, mois, jour ou plage de dates</li>
+                        <li>📈 <strong>Dashboard</strong> : Vue globale (vous êtes ici)</li>
+                    </ul>
+                    
+                    <hr style="margin: 20px 0; border: none; border-top: 1px solid #ecf0f1;">
+                    
+                    <p><strong>💾 Persistance :</strong></p>
+                    <p>Toutes vos données sont stockées dans une base SQLite sur votre disque. Même après redémarrage de Docker, vos données restent disponibles !</p>
+                </div>
+            </section>
+        </div>
+
+        {% else %}
+        <!-- Pas de données -->
+        <div class="card" style="text-align: center; padding: 60px;">
+            <h2>👋 Bienvenue !</h2>
+            <p style="margin: 20px 0; font-size: 18px;">Vous n'avez pas encore de données en base.</p>
+            <p style="margin: 20px 0;">Commencez par uploader votre premier fichier CSV.</p>
+            
+            <a href="/configuration" class="btn btn-primary" style="font-size: 18px; padding: 15px 40px; margin-top: 20px;">
+                🚀 Aller à la configuration
+            </a>
+        </div>
+        
+        <section class="card">
+            <h2>📖 Guide rapide</h2>
+            <div style="line-height: 2;">
+                <p><strong>1️⃣ Configuration</strong></p>
+                <p style="padding-left: 20px;">→ Uploadez votre fichier CSV de consommation</p>
+                <p style="padding-left: 20px;">→ Configurez vos contrats (tarifs HP/HC, prix, dates)</p>
+                
+                <p style="margin-top: 20px;"><strong>2️⃣ Analyses</strong></p>
+                <p style="padding-left: 20px;">→ Filtrez par année, mois, jour ou plage</p>
+                <p style="padding-left: 20px;">→ Visualisez graphiques et statistiques</p>
+                
+                <p style="margin-top: 20px;"><strong>3️⃣ Dashboard</strong></p>
+                <p style="padding-left: 20px;">→ Vue globale de toutes vos données</p>
+                <p style="padding-left: 20px;">→ Accès rapide aux autres pages</p>
+            </div>
+        </section>
+        {% endif %}
+    </div>
+</body>
+</html>

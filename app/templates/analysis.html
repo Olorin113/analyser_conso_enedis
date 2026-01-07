@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analyse Avancée - Consommation Électrique</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📊 Analyses</h1>
+            <p>Explorez votre consommation par périodes</p>
+            <div style="margin-top: 15px;">
+                <a href="/configuration" class="btn btn-secondary">⚙️ Configuration</a>
+                <a href="/" class="btn btn-secondary">📈 Dashboard Simple</a>
+            </div>
+        </header>
+
+        {% if has_data %}
+        <div class="card">
+            <h2>📅 Filtres de Période</h2>
+            
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Type de filtre</label>
+                    <select id="filterType">
+                        <option value="range">Plage de dates</option>
+                        <option value="year">Année</option>
+                        <option value="month">Mois</option>
+                        <option value="day">Jour</option>
+                    </select>
+                </div>
+            </div>
+            
+            <!-- Filtre par plage -->
+            <div id="rangeFilter" class="filter-section">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="startDate">Date de début</label>
+                        <input type="date" id="startDate" value="{{ date_range.min_date[:10] if date_range else '' }}">
+                    </div>
+                    <div class="form-group">
+                        <label for="endDate">Date de fin</label>
+                        <input type="date" id="endDate" value="{{ date_range.max_date[:10] if date_range else '' }}">
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Filtre par année -->
+            <div id="yearFilter" class="filter-section hidden">
+                <div class="form-group">
+                    <label for="yearSelect">Année</label>
+                    <select id="yearSelect"></select>
+                </div>
+            </div>
+            
+            <!-- Filtre par mois -->
+            <div id="monthFilter" class="filter-section hidden">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="monthYear">Année</label>
+                        <select id="monthYear"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="monthSelect">Mois</label>
+                        <select id="monthSelect">
+                            <option value="1">Janvier</option>
+                            <option value="2">Février</option>
+                            <option value="3">Mars</option>
+                            <option value="4">Avril</option>
+                            <option value="5">Mai</option>
+                            <option value="6">Juin</option>
+                            <option value="7">Juillet</option>
+                            <option value="8">Août</option>
+                            <option value="9">Septembre</option>
+                            <option value="10">Octobre</option>
+                            <option value="11">Novembre</option>
+                            <option value="12">Décembre</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Filtre par jour -->
+            <div id="dayFilter" class="filter-section hidden">
+                <div class="form-group">
+                    <label for="daySelect">Date</label>
+                    <input type="date" id="daySelect">
+                </div>
+            </div>
+            
+            <button class="btn btn-success" id="analyzeBtn">
+                🔍 Analyser cette période
+            </button>
+        </div>
+
+        <!-- Statistiques globales -->
+        <div class="card">
+            <h2>📈 Données disponibles</h2>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <h3>Période totale</h3>
+                    <p class="stat-value">{{ stats.first_date[:10] if stats else 'N/A' }}<br>→<br>{{ stats.last_date[:10] if stats else 'N/A' }}</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Mesures totales</h3>
+                    <p class="stat-value">{{ stats.total_measurements if stats else 0 }}</p>
+                </div>
+                <div class="stat-card">
+                    <h3>Consommation totale</h3>
+                    <p class="stat-value">{{ stats.total_kwh if stats else 0 }} kWh</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Résultats de l'analyse -->
+        <div id="resultsSection" class="hidden">
+            <div class="card">
+                <h2>📊 Résultats</h2>
+                <div id="statsResults" class="stats-grid"></div>
+            </div>
+            
+            <div id="chartsResults"></div>
+        </div>
+
+        {% else %}
+        <div class="card" style="text-align: center; padding: 60px;">
+            <h2>📭 Aucune donnée disponible</h2>
+            <p style="margin: 20px 0;">Vous devez d'abord uploader un fichier CSV.</p>
+            <a href="/configuration" class="btn btn-primary">⚙️ Aller à la configuration</a>
+        </div>
+        {% endif %}
+    </div>
+
+    <script src="{{ url_for('static', filename='js/analysis.js') }}"></script>
+</body>
+</html>

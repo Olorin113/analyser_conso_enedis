@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analyseur de Consommation Électrique</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>⚡ Configuration</h1>
+            <p>Configurez vos données et vos contrats</p>
+            <div style="margin-top: 15px;">
+                <a href="/analysis" class="btn btn-secondary">📊 Analyses</a>
+                <a href="/" class="btn btn-secondary">📈 Dashboard Simple</a>
+            </div>
+        </header>
+
+        <div class="main-content">
+            <!-- Section 1: Upload du fichier -->
+            <section class="card">
+                <h2>📁 1. Importer vos données CSV</h2>
+                <div class="upload-zone" id="uploadZone">
+                    <input type="file" id="fileInput" accept=".csv" hidden>
+                    <div class="upload-content">
+                        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="17 8 12 3 7 8"></polyline>
+                            <line x1="12" y1="3" x2="12" y2="15"></line>
+                        </svg>
+                        <p>Cliquez ou glissez votre fichier CSV ici</p>
+                        <small>Format attendu: Date/Heure, Consommation (kWh)</small>
+                    </div>
+                </div>
+                <div id="fileInfo" class="file-info hidden"></div>
+            </section>
+
+            <!-- Section 1.5: Récupération API Enedis -->
+            <section class="card">
+                <h2>🔌 1.5. Récupérer les données depuis Enedis</h2>
+                <p>Récupère automatiquement vos données de consommation directement depuis Enedis (jusqu'à 3 ans)</p>
+                
+                <!-- Statut de connexion -->
+                <div id="enedisStatus" class="form-group">
+                    <strong>Statut:</strong> <span id="statusText">Non connecté</span>
+                    <button class="btn btn-secondary" id="disconnectEnedisBtn" style="display: none; margin-left: 10px;">
+                        🔌 Déconnecter
+                    </button>
+                </div>
+                
+                <!-- Formulaire OAuth (caché si déjà connecté) -->
+                <div id="enedisOAuthForm">
+                    <p><small>Créez une application sur <a href="https://datahub-enedis.fr" target="_blank">datahub-enedis.fr</a> pour obtenir vos identifiants</small></p>
+                    
+                    <div class="form-group">
+                        <label for="enedisClientId">Client ID</label>
+                        <input type="text" id="enedisClientId" placeholder="Votre Client ID">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="enedisClientSecret">Client Secret</label>
+                        <input type="password" id="enedisClientSecret" placeholder="Votre Client Secret">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="enedisRedirectUri">Redirect URI</label>
+                        <input type="text" id="enedisRedirectUri" placeholder="http://localhost:5000/enedis/callback" value="http://localhost:5000/enedis/callback">
+                    </div>
+                    
+                    <button class="btn btn-primary" id="connectEnedisBtn">
+                        🔑 Se connecter à Enedis
+                    </button>
+                </div>
+                
+                <!-- Formulaire de récupération (affiché une fois connecté) -->
+                <div id="enedisFetchForm" style="display: none;">
+                    <div class="form-group">
+                        <label for="enedisPRM">Numéro PRM (Point de Référence et Mesure)</label>
+                        <input type="text" id="enedisPRM" placeholder="14 chiffres">
+                    </div>
+                    
+                    <button class="btn btn-success" id="fetchEnedisBtn">
+                        📥 Récupérer les données Enedis
+                    </button>
+                </div>
+                
+                <div id="enedisProgress" class="hidden" style="margin-top: 15px;">
+                    <div class="progress-bar">
+                        <div class="progress-fill" id="enedisProgressBar"></div>
+                    </div>
+                    <p id="enedisProgressText">Récupération en cours...</p>
+                </div>
+            </section>
+
+            <!-- Section 2: Configuration -->
+            <section class="card">
+                <h2>⚙️ 2. Configuration tarifaire</h2>
+                
+                <div class="contracts-list" id="contractsList">
+                    <!-- Les contrats seront ajoutés ici dynamiquement -->
+                </div>
+                
+                <button class="btn btn-primary" id="addContractBtn" style="margin-top: 20px;">
+                    ➕ Ajouter une période de contrat
+                </button>
+                
+                <button class="btn btn-primary" id="saveConfig" style="margin-top: 10px;">
+                    💾 Enregistrer la configuration
+                </button>
+            </section>
+
+            <!-- Section 3: Analyse -->
+            <section class="card">
+                <h2>📊 3. Analyser les données</h2>
+                <button class="btn btn-success" id="analyzeBtn" disabled>
+                    🚀 Lancer l'analyse
+                </button>
+            </section>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+</body>
+</html>
