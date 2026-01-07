@@ -116,6 +116,20 @@
             <section class="card">
                 <h2>⚙️ 2. Configuration tarifaire</h2>
                 
+                <!-- Contrats existants (collapsible) -->
+                <div id="existingContractsSection" class="hidden" style="margin-bottom: 20px;">
+                    <div class="collapsible-header" id="existingContractsHeader" style="cursor: pointer; padding: 10px; background: #e8f4f8; border-radius: 8px; display: flex; align-items: center; gap: 10px;">
+                        <span class="collapse-arrow" style="transition: transform 0.3s;">▶</span>
+                        <strong>📋 Contrats enregistrés <span id="existingContractsCount" style="color: #3498db;"></span></strong>
+                        <small style="margin-left: auto; opacity: 0.7;">Cliquez pour afficher/masquer</small>
+                    </div>
+                    <div id="existingContractsContent" class="collapsible-content" style="max-height: 0; overflow: hidden; transition: max-height 0.3s ease;">
+                        <div id="existingContractsList" style="padding: 15px; background: #f8f9fa; border-radius: 0 0 8px 8px; margin-top: 2px;">
+                            <!-- Les contrats existants seront affichés ici -->
+                        </div>
+                    </div>
+                </div>
+                
                 <div class="contracts-list" id="contractsList">
                     <!-- Les contrats seront ajoutés ici dynamiquement -->
                 </div>

@@ -11,6 +11,24 @@ let uploadedFilename = null;
 let contracts = [];
 let contractCounter = 0;
 
+// Fonction pour afficher un message d'erreur
+function showError(message) {
+    // Supprimer l'ancien message si présent
+    const existingError = document.querySelector('.error-message');
+    if (existingError) existingError.remove();
+    
+    // Créer le nouveau message
+    const errorDiv = document.createElement('div');
+    errorDiv.className = 'error-message';
+    errorDiv.innerHTML = `<span style="font-size: 24px;">⚠️</span><div>${message}</div>`;
+    
+    // Insérer au début de contractsList
+    contractsList.parentElement.insertBefore(errorDiv, contractsList);
+    
+    // Faire défiler vers le message
+    errorDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 // Click sur la zone d'upload
 uploadZone.addEventListener('click', () => {
     fileInput.click();
@@ -225,6 +243,11 @@ addContractBtn.addEventListener('click', () => {
 
 // Sauvegarder la configuration
 saveConfigBtn.addEventListener('click', () => {
+    // Effacer les erreurs précédentes
+    document.querySelectorAll('.contract-item').forEach(el => el.classList.remove('error'));
+    const existingError = document.querySelector('.error-message');
+    if (existingError) existingError.remove();
+    
     const contractElements = document.querySelectorAll('.contract-item');
     contracts = [];
     
@@ -240,7 +263,8 @@ saveConfigBtn.addEventListener('click', () => {
             price_hp: parseFloat(contractEl.querySelector('.contract-price-hp').value),
             price_hc: parseFloat(contractEl.querySelector('.contract-price-hc').value),
             subscription_price: parseFloat(contractEl.querySelector('.contract-subscription').value),
-            hc_periods: []
+            hc_periods: [],
+            element: contractEl  // Garder la référence à l'élément DOM
         };
         
         if (hasHPHC) {
@@ -257,9 +281,45 @@ saveConfigBtn.addEventListener('click', () => {
     });
     
     if (contracts.length === 0) {
-        alert('⚠️ Veuillez ajouter au moins un contrat');
+        showError('⚠️ Veuillez ajouter au moins un contrat');
         return;
     }
+    
+    // Validation des dates
+    for (let i = 0; i < contracts.length; i++) {
+        const contract = contracts[i];
+        
+        // Vérifier que start_date < end_date
+        if (contract.start_date >= contract.end_date) {
+            contract.element.classList.add('error');
+            showError(`❌ Contrat ${i + 1}: La date de début (${contract.start_date}) doit être avant la date de fin (${contract.end_date})`);
+            contract.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+        
+        // Vérifier les chevauchements avec les autres contrats
+        for (let j = i + 1; j < contracts.length; j++) {
+            const other = contracts[j];
+            
+            // Deux contrats se chevauchent si:
+            // (start1 <= end2) ET (start2 <= end1)
+            if (contract.start_date <= other.end_date && other.start_date <= contract.end_date) {
+                contract.element.classList.add('error');
+                other.element.classList.add('error');
+                showError(
+                    `❌ Conflit de dates entre les contrats ${i + 1} et ${j + 1}:<br>` +
+                    `<strong>Contrat ${i + 1}</strong>: ${contract.start_date} → ${contract.end_date}<br>` +
+                    `<strong>Contrat ${j + 1}</strong>: ${other.start_date} → ${other.end_date}<br>` +
+                    `<small>Les périodes ne doivent pas se chevaucher.</small>`
+                );
+                contract.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+        }
+    }
+    
+    // Nettoyer les références aux éléments DOM avant l'envoi
+    contracts.forEach(c => delete c.element);
     
     fetch('/configure', {
         method: 'POST',
@@ -333,7 +393,49 @@ window.addEventListener('DOMContentLoaded', async () => {
         const data = await response.json();
         
         if (data.success && data.contracts && data.contracts.length > 0) {
-            // Charger les contrats existants
+            // Afficher les contrats dans la section collapsible
+            const existingSection = document.getElementById('existingContractsSection');
+            const existingList = document.getElementById('existingContractsList');
+            const existingCount = document.getElementById('existingContractsCount');
+            
+            existingSection.classList.remove('hidden');
+            existingCount.textContent = `(${data.contracts.length})`;
+            
+            // Construire l'affichage des contrats existants
+            let html = '';
+            data.contracts.forEach((contract, index) => {
+                const hcInfo = contract.has_hphc ? 
+                    `<br><small>HP/HC: ${contract.price_hp}€/kWh (HP) | ${contract.price_hc}€/kWh (HC)</small>` :
+                    `<br><small>Prix: ${contract.price_normal}€/kWh</small>`;
+                
+                html += `
+                    <div style="padding: 10px; margin: 5px 0; background: white; border-left: 4px solid #3498db; border-radius: 4px;">
+                        <strong>${index + 1}. ${contract.provider}</strong> 
+                        <span style="color: #7f8c8d;">${contract.start_date} → ${contract.end_date}</span>
+                        ${hcInfo}
+                        <br><small>Abonnement: ${contract.subscription_price}€/mois</small>
+                    </div>
+                `;
+            });
+            existingList.innerHTML = html;
+            
+            // Gestionnaire pour le collapse/expand
+            const header = document.getElementById('existingContractsHeader');
+            const content = document.getElementById('existingContractsContent');
+            const arrow = header.querySelector('.collapse-arrow');
+            
+            header.addEventListener('click', () => {
+                const isOpen = content.style.maxHeight && content.style.maxHeight !== '0px';
+                if (isOpen) {
+                    content.style.maxHeight = '0';
+                    arrow.style.transform = 'rotate(0deg)';
+                } else {
+                    content.style.maxHeight = content.scrollHeight + 'px';
+                    arrow.style.transform = 'rotate(90deg)';
+                }
+            });
+            
+            // Charger les contrats dans les champs éditables
             data.contracts.forEach((contract, index) => {
                 const contractElement = createContractElement(contractCounter, contract);
                 contractsList.appendChild(contractElement);

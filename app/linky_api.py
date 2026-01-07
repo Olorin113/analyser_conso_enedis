@@ -8,6 +8,7 @@ import os
 import time
 import threading
 from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
 class LinkyAPI:
@@ -352,15 +353,27 @@ class LinkyScheduler:
             cls._fetch_missing_data_3years()
     
     @classmethod
-    def _wait_rate_limit(cls):
-        """Attendre pour respecter le rate limit de 5s entre appels API"""
-        now = time.time()
-        elapsed = now - cls._last_api_call
-        if elapsed < 5:
-            wait_time = 5 - elapsed
-            print(f"[Rate limit] Attente {wait_time:.1f}s...")
-            time.sleep(wait_time)
-        cls._last_api_call = time.time()
+    def _fetch_week_data(cls, api, week_start, week_end, week_num, year):
+        """Récupérer les données d'une semaine (fonction pour parallélisation)"""
+        try:
+            raw_data = api.get_load_curve(
+                week_start.strftime('%Y-%m-%d'),
+                week_end.strftime('%Y-%m-%d')
+            )
+            
+            if raw_data and 'interval_reading' in raw_data:
+                data_list = []
+                for reading in raw_data['interval_reading']:
+                    value = int(reading['value'])
+                    consumption = (value * 0.5) / 1000  # W pendant 30min -> kWh
+                    data_list.append({
+                        'datetime': reading['date'],
+                        'consumption_kwh': consumption
+                    })
+                return {'success': True, 'data': data_list, 'week': f"S{week_num}/{year}"}
+            return {'success': False, 'error': 'Pas de données', 'week': f"S{week_num}/{year}"}
+        except Exception as e:
+            return {'success': False, 'error': str(e), 'week': f"S{week_num}/{year}"}
     
     @classmethod
     def _check_week_data(cls, start_date, end_date):
@@ -470,70 +483,78 @@ class LinkyScheduler:
         total_weeks = ((end_date - start_date).days // 7) + 1
         cls._progress['total_weeks'] = total_weeks
         
-        # Parcourir semaine par semaine
+        # Collecter toutes les semaines à traiter
+        weeks_to_fetch = []
         current_week_start = start_date
-        total_inserted = 0
-        total_skipped = 0
-        weeks_processed = 0
-        weeks_with_missing = 0
-        
-        cls._progress['status'] = 'running'
         
         while current_week_start < end_date:
             week_end = min(current_week_start + timedelta(days=7), end_date)
             week_num = current_week_start.isocalendar()[1]
             year = current_week_start.year
             
-            weeks_processed += 1
-            
-            # Mise à jour progression
-            cls._progress['current_week'] = weeks_processed
-            cls._progress['current_week_date'] = f"Semaine {week_num} de {year}"
-            cls._progress['message'] = f"Semaine {weeks_processed} sur {total_weeks} - S{week_num}/{year}"
-            
-            # Vérifier si des données manquent dans cette semaine
-            has_missing = cls._check_week_data(current_week_start, week_end)
-            
-            if has_missing:
-                weeks_with_missing += 1
-                cls._progress['weeks_with_missing'] = weeks_with_missing
-                cls._progress['message'] = f"Semaine {weeks_processed}/{total_weeks} - S{week_num}/{year} - Récupération..."
-                print(f"[Scheduler] Semaine {week_num}/{year}: données manquantes, récupération...")
-                
-                try:
-                    # Rate limit - attendre si nécessaire
-                    cls._wait_rate_limit()
-                    
-                    # Appel API via linky CLI
-                    raw_data = api.get_load_curve(
-                        current_week_start.strftime('%Y-%m-%d'),
-                        week_end.strftime('%Y-%m-%d')
-                    )
-                    
-                    if raw_data and 'interval_reading' in raw_data:
-                        # Convertir les données
-                        data_list = []
-                        for reading in raw_data['interval_reading']:
-                            value = int(reading['value'])
-                            # W pendant 30min -> kWh
-                            consumption = (value * 0.5) / 1000
-                            data_list.append({
-                                'datetime': reading['date'],
-                                'consumption_kwh': consumption
-                            })
-                        
-                        # Insérer (sans écraser)
-                        ins, skip = cls._insert_data(data_list)
-                        total_inserted += ins
-                        total_skipped += skip
-                        cls._progress['total_inserted'] = total_inserted
-                        cls._progress['total_skipped'] = total_skipped
-                        print(f"[Scheduler] -> {ins} insérées, {skip} déjà présentes")
-                    
-                except Exception as e:
-                    print(f"[Scheduler] Erreur semaine {week_num}/{year}: {e}")
+            # Vérifier si des données manquent
+            if cls._check_week_data(current_week_start, week_end):
+                weeks_to_fetch.append({
+                    'start': current_week_start,
+                    'end': week_end,
+                    'week_num': week_num,
+                    'year': year
+                })
             
             current_week_start = week_end
+        
+        print(f"[Scheduler] {len(weeks_to_fetch)} semaines avec données manquantes sur {total_weeks} semaines totales")
+        
+        total_inserted = 0
+        total_skipped = 0
+        weeks_processed = 0
+        
+        cls._progress['status'] = 'running'
+        cls._progress['weeks_with_missing'] = len(weeks_to_fetch)
+        
+        # Parallélisation: traiter 5 semaines en même temps (rate limit Enedis = 5 req/s)
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            # Soumettre les tâches par batch de 5
+            for i in range(0, len(weeks_to_fetch), 5):
+                batch = weeks_to_fetch[i:i+5]
+                futures = {}
+                
+                for week_info in batch:
+                    future = executor.submit(
+                        cls._fetch_week_data,
+                        api,
+                        week_info['start'],
+                        week_info['end'],
+                        week_info['week_num'],
+                        week_info['year']
+                    )
+                    futures[future] = week_info
+                
+                # Attendre que toutes les requêtes du batch soient terminées
+                for future in as_completed(futures):
+                    week_info = futures[future]
+                    weeks_processed += 1
+                    
+                    cls._progress['current_week'] = weeks_processed
+                    cls._progress['message'] = f"Semaine {weeks_processed}/{len(weeks_to_fetch)} - S{week_info['week_num']}/{week_info['year']}"
+                    
+                    try:
+                        result = future.result()
+                        if result['success']:
+                            ins, skip = cls._insert_data(result['data'])
+                            total_inserted += ins
+                            total_skipped += skip
+                            cls._progress['total_inserted'] = total_inserted
+                            cls._progress['total_skipped'] = total_skipped
+                            print(f"[Scheduler] {result['week']}: {ins} insérées, {skip} déjà présentes")
+                        else:
+                            print(f"[Scheduler] {result['week']}: Erreur - {result['error']}")
+                    except Exception as e:
+                        print(f"[Scheduler] Erreur S{week_info['week_num']}/{week_info['year']}: {e}")
+                
+                # Attendre 1 seconde entre chaque batch de 5
+                if i + 5 < len(weeks_to_fetch):
+                    time.sleep(1)
         
         # Terminé
         cls._progress['running'] = False
@@ -541,8 +562,8 @@ class LinkyScheduler:
         cls._progress['message'] = f"Terminé! {total_inserted} mesures insérées, {total_skipped} déjà présentes"
         
         print(f"[Linky Scheduler] Terminé!")
-        print(f"  - Semaines analysées: {weeks_processed}")
-        print(f"  - Semaines avec données manquantes: {weeks_with_missing}")
+        print(f"  - Semaines analysées: {total_weeks}")
+        print(f"  - Semaines avec données manquantes: {len(weeks_to_fetch)}")
         print(f"  - Mesures insérées: {total_inserted}")
         print(f"  - Mesures déjà présentes: {total_skipped}")
     
