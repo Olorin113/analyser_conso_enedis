@@ -11,21 +11,32 @@ from urllib.parse import urlencode, parse_qs, urlparse
 class EnedisOAuth:
     """Gestionnaire OAuth2 pour l'API Enedis - Mode Client Credentials"""
     
-    # URLs API Enedis (environnement homologation)
-    TOKEN_URL = "https://gw.hml.api.enedis.fr/v1/oauth2/token"
+    # URLs API Enedis
+    # Production: https://gw.prd.api.enedis.fr
+    # Homologation (sandbox): https://gw.hml.api.enedis.fr
+    ENVIRONMENTS = {
+        'production': 'https://gw.prd.api.enedis.fr',
+        'sandbox': 'https://gw.hml.api.enedis.fr'
+    }
+    
     TOKEN_FILE = "/tmp/enedis_token.json"
     CREDENTIALS_FILE = "/tmp/enedis_credentials.json"
+    CONFIG_FILE = "/tmp/enedis_config.json"
     
-    def __init__(self, client_id=None, client_secret=None):
+    def __init__(self, client_id=None, client_secret=None, environment='production'):
         """
         Initialiser le gestionnaire OAuth
         
         Args:
             client_id: ID client de l'application Enedis
             client_secret: Secret client de l'application
+            environment: 'production' ou 'sandbox'
         """
         self.client_id = client_id
         self.client_secret = client_secret
+        self.environment = environment
+        self.base_url = self.ENVIRONMENTS.get(environment, self.ENVIRONMENTS['production'])
+        self.token_url = f"{self.base_url}/v1/oauth2/token"
     
     def authenticate(self):
         """
@@ -46,7 +57,7 @@ class EnedisOAuth:
         
         try:
             response = requests.post(
-                self.TOKEN_URL,
+                self.token_url,
                 data=data,
                 headers={'Content-Type': 'application/x-www-form-urlencoded'},
                 timeout=30
@@ -54,10 +65,12 @@ class EnedisOAuth:
             
             if response.status_code == 200:
                 token_data = response.json()
-                # Ajouter l'expiration calculée
+                # Ajouter l'expiration calculée et l'environnement
                 token_data['expires_at'] = (
                     datetime.now() + timedelta(seconds=token_data.get('expires_in', 3600))
                 ).isoformat()
+                token_data['environment'] = self.environment
+                token_data['base_url'] = self.base_url
                 
                 # Sauvegarder le token
                 self.save_token(token_data)
@@ -69,19 +82,21 @@ class EnedisOAuth:
             raise Exception(f"Erreur de connexion à l'API Enedis: {e}")
     
     @classmethod
-    def save_credentials(cls, client_id, client_secret):
+    def save_credentials(cls, client_id, client_secret, environment='production'):
         """
         Sauvegarder les credentials pour réutilisation
         
         Args:
             client_id: ID client
             client_secret: Secret client
+            environment: 'production' ou 'sandbox'
         """
         try:
             with open(cls.CREDENTIALS_FILE, 'w') as f:
                 json.dump({
                     'client_id': client_id,
-                    'client_secret': client_secret
+                    'client_secret': client_secret,
+                    'environment': environment
                 }, f)
         except Exception as e:
             print(f"Erreur lors de la sauvegarde des credentials: {e}")
@@ -92,16 +107,20 @@ class EnedisOAuth:
         Charger les credentials sauvegardés
         
         Returns:
-            tuple (client_id, client_secret) ou (None, None)
+            tuple (client_id, client_secret, environment) ou (None, None, 'production')
         """
         try:
             if os.path.exists(cls.CREDENTIALS_FILE):
                 with open(cls.CREDENTIALS_FILE, 'r') as f:
                     creds = json.load(f)
-                    return creds.get('client_id'), creds.get('client_secret')
+                    return (
+                        creds.get('client_id'), 
+                        creds.get('client_secret'),
+                        creds.get('environment', 'production')
+                    )
         except Exception as e:
             print(f"Erreur lors du chargement des credentials: {e}")
-        return None, None
+        return None, None, 'production'
     
     @classmethod
     def clear_credentials(cls):
@@ -179,17 +198,25 @@ class EnedisOAuth:
             return token_data.get('access_token')
         
         # Token expiré - essayer de rafraîchir automatiquement
-        client_id, client_secret = EnedisOAuth.load_credentials()
+        client_id, client_secret, environment = EnedisOAuth.load_credentials()
         
         if client_id and client_secret:
             try:
-                oauth = EnedisOAuth(client_id, client_secret)
+                oauth = EnedisOAuth(client_id, client_secret, environment)
                 new_token = oauth.authenticate()
                 return new_token.get('access_token')
             except Exception as e:
                 print(f"Erreur lors du rafraîchissement automatique: {e}")
         
         return None
+    
+    @staticmethod
+    def get_base_url():
+        """Obtenir l'URL de base de l'API depuis le token sauvegardé"""
+        token_data = EnedisOAuth.load_token()
+        if token_data and 'base_url' in token_data:
+            return token_data['base_url']
+        return EnedisOAuth.ENVIRONMENTS['production']
     
     @staticmethod
     def clear_token():

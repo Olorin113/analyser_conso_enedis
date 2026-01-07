@@ -371,6 +371,7 @@ async function checkEnedisStatus() {
 connectEnedisBtn.addEventListener('click', async () => {
     const clientId = document.getElementById('enedisClientId').value.trim();
     const clientSecret = document.getElementById('enedisClientSecret').value.trim();
+    const environment = document.getElementById('enedisEnvironment').value;
     
     if (!clientId || !clientSecret) {
         alert('⚠️ Veuillez renseigner le Client ID et le Client Secret');
@@ -387,7 +388,8 @@ connectEnedisBtn.addEventListener('click', async () => {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
                 client_id: clientId,
-                client_secret: clientSecret
+                client_secret: clientSecret,
+                environment: environment
             })
         });
         

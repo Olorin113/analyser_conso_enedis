@@ -342,7 +342,8 @@ def enedis_oauth_status():
     return jsonify({
         'success': True,
         'connected': is_valid,
-        'expires_at': token_data.get('expires_at') if token_data else None
+        'expires_at': token_data.get('expires_at') if token_data else None,
+        'environment': token_data.get('environment') if token_data else None
     })
 
 @app.route('/api/enedis/oauth/authorize', methods=['POST'])
@@ -352,21 +353,26 @@ def enedis_oauth_authorize():
         data = request.json
         client_id = data.get('client_id')
         client_secret = data.get('client_secret')
+        environment = data.get('environment', 'production')  # 'production' ou 'sandbox'
         
         if not all([client_id, client_secret]):
             return jsonify({'error': 'Client ID et Client Secret requis'}), 400
         
+        if environment not in ['production', 'sandbox']:
+            environment = 'production'
+        
         # Sauvegarder les credentials pour réutilisation automatique
-        EnedisOAuth.save_credentials(client_id, client_secret)
+        EnedisOAuth.save_credentials(client_id, client_secret, environment)
         
         # Authentification automatique via Client Credentials
-        oauth = EnedisOAuth(client_id, client_secret)
+        oauth = EnedisOAuth(client_id, client_secret, environment)
         token_data = oauth.authenticate()
         
         return jsonify({
             'success': True,
             'message': 'Authentification réussie',
-            'expires_at': token_data.get('expires_at')
+            'expires_at': token_data.get('expires_at'),
+            'environment': environment
         })
     
     except Exception as e:
@@ -380,7 +386,7 @@ def enedis_oauth_refresh():
     """Rafraîchir automatiquement le token avec les credentials sauvegardés"""
     try:
         # Charger les credentials sauvegardés
-        client_id, client_secret = EnedisOAuth.load_credentials()
+        client_id, client_secret, environment = EnedisOAuth.load_credentials()
         
         if not client_id or not client_secret:
             return jsonify({
@@ -389,13 +395,14 @@ def enedis_oauth_refresh():
             }), 400
         
         # Ré-authentification automatique
-        oauth = EnedisOAuth(client_id, client_secret)
+        oauth = EnedisOAuth(client_id, client_secret, environment)
         token_data = oauth.authenticate()
         
         return jsonify({
             'success': True,
             'message': 'Token rafraîchi avec succès',
-            'expires_at': token_data.get('expires_at')
+            'expires_at': token_data.get('expires_at'),
+            'environment': environment
         })
     
     except Exception as e:

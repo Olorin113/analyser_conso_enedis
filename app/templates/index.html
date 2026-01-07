@@ -54,6 +54,14 @@
                     <p><small>Créez une application sur <a href="https://datahub-enedis.fr" target="_blank">datahub-enedis.fr</a> pour obtenir vos identifiants</small></p>
                     
                     <div class="form-group">
+                        <label for="enedisEnvironment">Environnement API</label>
+                        <select id="enedisEnvironment">
+                            <option value="production">🟢 Production (gw.prd.api.enedis.fr)</option>
+                            <option value="sandbox">🟡 Sandbox/Test (gw.hml.api.enedis.fr)</option>
+                        </select>
+                    </div>
+                    
+                    <div class="form-group">
                         <label for="enedisClientId">Client ID</label>
                         <input type="text" id="enedisClientId" placeholder="Votre Client ID">
                     </div>
