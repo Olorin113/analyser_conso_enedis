@@ -20,39 +20,33 @@
         {% if has_data %}
         <!-- Statistiques globales -->
         <div class="card">
-            <h2>📈 Données disponibles en base</h2>
+            <h2>📈 Vue d'ensemble</h2>
             <div class="stats-grid">
                 <div class="stat-card">
-                    <h3>Première mesure</h3>
-                    <p class="stat-value" style="font-size: 20px;">{{ stats.first_date[:10] if stats else 'N/A' }}</p>
+                    <h3>Période</h3>
+                    <p class="stat-value" style="font-size: 18px;">
+                        {{ stats.first_date[:10] if stats else 'N/A' }}<br>
+                        <span style="font-size: 24px;">↓</span><br>
+                        {{ stats.last_date[:10] if stats else 'N/A' }}
+                    </p>
                 </div>
                 <div class="stat-card">
-                    <h3>Dernière mesure</h3>
-                    <p class="stat-value" style="font-size: 20px;">{{ stats.last_date[:10] if stats else 'N/A' }}</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Total de mesures</h3>
-                    <p class="stat-value">{{ '{:,}'.format(stats.total_measurements).replace(',', ' ') if stats else 0 }}</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Consommation totale</h3>
-                    <p class="stat-value">{{ '{:,.2f}'.format(stats.total_kwh).replace(',', ' ') if stats else 0 }} kWh</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Coût total</h3>
-                    <p class="stat-value">{{ '{:,.2f}'.format(stats.total_cost_euro).replace(',', ' ') if stats and stats.total_cost_euro is not none else 'N/A' }} €</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Moyenne par mesure</h3>
-                    <p class="stat-value">{{ stats.avg_kwh if stats else 0 }} kW</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Période couverte</h3>
+                    <h3>Consommation annuelle</h3>
                     <p class="stat-value">
                         {% if stats and stats.period_days %}
-                            {{ stats.period_days }} jours
+                            {{ '{:,.0f}'.format((stats.total_kwh / stats.period_days) * 365).replace(',', ' ') }} kWh/an
                         {% else %}
-                            0 jours
+                            N/A
+                        {% endif %}
+                    </p>
+                </div>
+                <div class="stat-card">
+                    <h3>Coût annuel estimé</h3>
+                    <p class="stat-value">
+                        {% if stats and stats.period_days and stats.total_cost_euro %}
+                            {{ '{:,.0f}'.format((stats.total_cost_euro / stats.period_days) * 365).replace(',', ' ') }} €/an
+                        {% else %}
+                            N/A
                         {% endif %}
                     </p>
                 </div>

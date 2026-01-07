@@ -182,7 +182,7 @@ def analysis_page():
 
 @app.route('/api/data', methods=['POST'])
 def get_filtered_data():
-    """API pour obtenir les données filtrées"""
+    """API pour obtenir les données filtrées (ULTRA OPTIMISÉ)"""
     try:
         filters = request.json
         
@@ -206,12 +206,13 @@ def get_filtered_data():
             return jsonify({'error': 'Aucune donnée pour cette période'}), 404
         
         processor.df = df
-        charts = processor.generate_charts_from_df()
+        
+        # SEULEMENT LES STATS, PAS DE GRAPHIQUES
         stats = processor.calculate_statistics_from_df()
         
         return jsonify({
             'success': True,
-            'charts': charts,
+            'charts': {},  # Vide pour aller vite
             'stats': stats,
             'data_points': len(df)
         })

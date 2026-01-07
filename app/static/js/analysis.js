@@ -164,27 +164,7 @@ function displayResults(data) {
         </div>
     `;
     
-    // Afficher les graphiques
+    // PAS DE GRAPHIQUES = INSTANTANÉ
     const chartsResults = document.getElementById('chartsResults');
-    chartsResults.innerHTML = '';
-    
-    // Vérifier que Plotly est chargé
-    if (typeof Plotly === 'undefined') {
-        chartsResults.innerHTML = '<div style="padding: 20px; background: #fee; color: #c00; border-radius: 8px;">⚠️ Erreur: Plotly n\'est pas chargé. Veuillez rafraîchir la page (Ctrl+F5).</div>';
-        return;
-    }
-    
-    Object.entries(data.charts).forEach(([key, chartData]) => {
-        const div = document.createElement('div');
-        div.className = 'chart-container';
-        div.id = `chart-${key}`;
-        chartsResults.appendChild(div);
-        
-        try {
-            Plotly.newPlot(div.id, chartData.data, chartData.layout, {responsive: true});
-        } catch (error) {
-            console.error('Erreur Plotly:', error);
-            div.innerHTML = `<div style="padding: 20px; background: #fee; color: #c00;">⚠️ Erreur graphique: ${error.message}</div>`;
-        }
-    });
+    chartsResults.innerHTML = '<div class="card"><p style="text-align: center; color: #7f8c8d;">Les graphiques ont été désactivés pour accélérer l\'analyse</p></div>';
 }

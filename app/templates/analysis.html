@@ -95,25 +95,6 @@
             </button>
         </div>
 
-        <!-- Statistiques globales -->
-        <div class="card">
-            <h2>📈 Données disponibles</h2>
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <h3>Période totale</h3>
-                    <p class="stat-value">{{ stats.first_date[:10] if stats else 'N/A' }}<br>→<br>{{ stats.last_date[:10] if stats else 'N/A' }}</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Mesures totales</h3>
-                    <p class="stat-value">{{ stats.total_measurements if stats else 0 }}</p>
-                </div>
-                <div class="stat-card">
-                    <h3>Consommation totale</h3>
-                    <p class="stat-value">{{ stats.total_kwh if stats else 0 }} kWh</p>
-                </div>
-            </div>
-        </div>
-
         <!-- Résultats de l'analyse -->
         <div id="resultsSection" class="hidden">
             <div class="card">
@@ -133,16 +114,8 @@
         {% endif %}
     </div>
 
-    <!-- Charger Plotly avant le script analysis.js -->
-    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
-    <script>
-        // Attendre que Plotly soit chargé avant de charger analysis.js
-        window.addEventListener('load', function() {
-            if (typeof Plotly === 'undefined') {
-                console.error('Plotly failed to load from CDN');
-            }
-        });
-    </script>
+    <!-- Chart.js au lieu de Plotly -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="{{ url_for('static', filename='js/analysis.js') }}"></script>
 </body>
 </html>
