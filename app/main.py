@@ -221,19 +221,40 @@ def get_stats():
 
 @app.route('/api/linky/fetch-now', methods=['POST'])
 def linky_fetch_now():
-    """Forcer une récupération immédiate des données Linky (pour test)"""
+    """Lancer la récupération des données en arrière-plan"""
     try:
+        # Vérifier si déjà en cours
+        progress = LinkyScheduler.get_progress()
+        if progress['running']:
+            return jsonify({
+                'success': False,
+                'error': 'Une récupération est déjà en cours'
+            }), 400
+        
+        # Lancer en arrière-plan (thread)
+        import threading
         LinkyScheduler._db = db
-        LinkyScheduler.fetch_now()
+        thread = threading.Thread(target=LinkyScheduler.fetch_now, daemon=True)
+        thread.start()
+        
         return jsonify({
             'success': True,
-            'message': 'Récupération forcée lancée'
+            'message': 'Récupération lancée en arrière-plan'
         })
     except Exception as e:
         return jsonify({
             'success': False,
             'error': str(e)
         }), 500
+
+@app.route('/api/linky/progress', methods=['GET'])
+def linky_progress():
+    """Obtenir la progression de la récupération en cours"""
+    progress = LinkyScheduler.get_progress()
+    return jsonify({
+        'success': True,
+        **progress
+    })
 
 
 # ============== ENDPOINTS LINKY API ==============

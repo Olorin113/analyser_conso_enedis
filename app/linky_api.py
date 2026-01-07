@@ -277,11 +277,36 @@ class LinkyAPI:
 
 
 class LinkyScheduler:
-    """Planificateur pour récupération automatique des données à minuit"""
+    """
+    Planificateur pour récupération automatique des données
+    - Scan 3 ans en arrière, semaine par semaine
+    - Vérifie les données manquantes dans chaque semaine
+    - Récupère uniquement ce qui manque
+    - Rate limit 5s entre chaque appel API
+    """
     
     _scheduler_thread = None
     _stop_event = threading.Event()
     _db = None
+    _last_api_call = 0
+    
+    # État de progression (partagé pour le frontend)
+    _progress = {
+        'running': False,
+        'current_week': 0,
+        'total_weeks': 0,
+        'current_week_date': '',
+        'weeks_with_missing': 0,
+        'total_inserted': 0,
+        'total_skipped': 0,
+        'status': 'idle',
+        'message': ''
+    }
+    
+    @classmethod
+    def get_progress(cls):
+        """Retourner l'état de progression actuel"""
+        return cls._progress.copy()
     
     @classmethod
     def start(cls, db_instance):
@@ -323,78 +348,210 @@ class LinkyScheduler:
             if cls._stop_event.is_set():
                 break
             
-            # Exécuter la récupération
-            cls._fetch_recent_data()
+            # Exécuter la récupération complète
+            cls._fetch_missing_data_3years()
     
     @classmethod
-    def _fetch_recent_data(cls):
-        """Récupérer les données des 4 derniers jours et les insérer en base"""
-        print(f"[Linky Scheduler] {datetime.now()} - Début récupération automatique")
+    def _wait_rate_limit(cls):
+        """Attendre pour respecter le rate limit de 5s entre appels API"""
+        now = time.time()
+        elapsed = now - cls._last_api_call
+        if elapsed < 5:
+            wait_time = 5 - elapsed
+            print(f"[Rate limit] Attente {wait_time:.1f}s...")
+            time.sleep(wait_time)
+        cls._last_api_call = time.time()
+    
+    @classmethod
+    def _check_week_data(cls, start_date, end_date):
+        """
+        Vérifier si toutes les données d'une semaine sont présentes
+        Retourne True si des données manquent
+        """
+        conn = cls._db.get_connection()
+        cursor = conn.cursor()
+        
+        missing = False
+        current = start_date
+        
+        while current < end_date:
+            # Pour chaque jour, vérifier si on a au moins une mesure
+            day_start = current.strftime('%Y-%m-%d')
+            day_end = (current + timedelta(days=1)).strftime('%Y-%m-%d')
+            
+            cursor.execute('''
+                SELECT COUNT(*) FROM measurements 
+                WHERE datetime >= ? AND datetime < ?
+            ''', (day_start, day_end))
+            
+            count = cursor.fetchone()[0]
+            
+            # On s'attend à ~48 mesures par jour (toutes les 30 min)
+            # Si moins de 40, on considère qu'il manque des données
+            if count < 40:
+                missing = True
+                break
+            
+            current += timedelta(days=1)
+        
+        conn.close()
+        return missing
+    
+    @classmethod
+    def _insert_data(cls, data_list):
+        """Insérer les données sans écraser les existantes"""
+        if not data_list:
+            return 0, 0
+        
+        conn = cls._db.get_connection()
+        cursor = conn.cursor()
+        
+        inserted = 0
+        skipped = 0
+        
+        for entry in data_list:
+            try:
+                dt_str = entry['datetime']
+                consumption = entry['consumption_kwh']
+                
+                # INSERT OR IGNORE = n'écrase pas si existe déjà
+                cursor.execute('''
+                    INSERT OR IGNORE INTO measurements 
+                    (datetime, consumption_kwh, source_file)
+                    VALUES (?, ?, ?)
+                ''', (dt_str, consumption, 'linky_api'))
+                
+                if cursor.rowcount > 0:
+                    inserted += 1
+                else:
+                    skipped += 1
+                    
+            except Exception as e:
+                print(f"[Scheduler] Erreur insertion: {e}")
+                skipped += 1
+        
+        conn.commit()
+        conn.close()
+        
+        return inserted, skipped
+    
+    @classmethod
+    def _fetch_missing_data_3years(cls):
+        """
+        Récupérer les données manquantes sur 3 ans
+        Parcourt semaine par semaine, vérifie et récupère si nécessaire
+        """
+        print(f"[Linky Scheduler] {datetime.now()} - Début scan 3 ans")
+        
+        # Reset progression
+        cls._progress['running'] = True
+        cls._progress['status'] = 'starting'
+        cls._progress['message'] = 'Initialisation...'
+        cls._progress['current_week'] = 0
+        cls._progress['total_inserted'] = 0
+        cls._progress['total_skipped'] = 0
+        cls._progress['weeks_with_missing'] = 0
         
         tokens = LinkyAPI.load_tokens()
         if not tokens:
             print("[Linky Scheduler] Pas de token configuré, récupération annulée")
+            cls._progress['running'] = False
+            cls._progress['status'] = 'error'
+            cls._progress['message'] = 'Pas de token configuré'
             return
         
-        try:
-            api = LinkyAPI(token=tokens['token'], prm=tokens.get('prm'))
+        api = LinkyAPI(token=tokens['token'], prm=tokens.get('prm'))
+        
+        # Date de début : 3 ans en arrière
+        end_date = datetime.now() - timedelta(days=2)  # J-2 car Enedis a du retard
+        start_date = end_date - timedelta(days=3*365)
+        
+        # Calculer le nombre total de semaines
+        total_weeks = ((end_date - start_date).days // 7) + 1
+        cls._progress['total_weeks'] = total_weeks
+        
+        # Parcourir semaine par semaine
+        current_week_start = start_date
+        total_inserted = 0
+        total_skipped = 0
+        weeks_processed = 0
+        weeks_with_missing = 0
+        
+        cls._progress['status'] = 'running'
+        
+        while current_week_start < end_date:
+            week_end = min(current_week_start + timedelta(days=7), end_date)
+            week_num = current_week_start.isocalendar()[1]
+            year = current_week_start.year
             
-            # 4 derniers jours (J-4 à J-1, car J n'est pas encore disponible chez Enedis)
-            end_date = datetime.now().strftime('%Y-%m-%d')  # Aujourd'hui (exclusif)
-            start_date = (datetime.now() - timedelta(days=4)).strftime('%Y-%m-%d')
+            weeks_processed += 1
             
-            print(f"[Linky Scheduler] Récupération du {start_date} au {end_date}")
+            # Mise à jour progression
+            cls._progress['current_week'] = weeks_processed
+            cls._progress['current_week_date'] = f"Semaine {week_num} de {year}"
+            cls._progress['message'] = f"Semaine {weeks_processed} sur {total_weeks} - S{week_num}/{year}"
             
-            # Utiliser la courbe de charge (données par 30 min)
-            data = api.get_consumption_for_period(start_date, end_date, interval='30min')
+            # Vérifier si des données manquent dans cette semaine
+            has_missing = cls._check_week_data(current_week_start, week_end)
             
-            if not data:
-                print("[Linky Scheduler] Aucune donnée récupérée")
-                return
-            
-            # Insérer en base uniquement les données qui n'existent pas
-            inserted = 0
-            skipped = 0
-            
-            for entry in data:
+            if has_missing:
+                weeks_with_missing += 1
+                cls._progress['weeks_with_missing'] = weeks_with_missing
+                cls._progress['message'] = f"Semaine {weeks_processed}/{total_weeks} - S{week_num}/{year} - Récupération..."
+                print(f"[Scheduler] Semaine {week_num}/{year}: données manquantes, récupération...")
+                
                 try:
-                    dt_str = entry['datetime']
-                    # Parser différents formats de date
-                    try:
-                        dt = datetime.strptime(dt_str, '%Y-%m-%d %H:%M:%S')
-                    except ValueError:
-                        try:
-                            dt = datetime.strptime(dt_str, '%Y-%m-%d')
-                        except ValueError:
-                            continue
+                    # Rate limit - attendre si nécessaire
+                    cls._wait_rate_limit()
                     
-                    consumption = entry['consumption_kwh']
-                    
-                    # Vérifier si la donnée existe déjà
-                    existing = cls._db.execute_query(
-                        "SELECT id FROM consumption WHERE timestamp = ?",
-                        (dt,)
+                    # Appel API via linky CLI
+                    raw_data = api.get_load_curve(
+                        current_week_start.strftime('%Y-%m-%d'),
+                        week_end.strftime('%Y-%m-%d')
                     )
                     
-                    if not existing:
-                        cls._db.execute_query(
-                            "INSERT INTO consumption (timestamp, consumption_kwh) VALUES (?, ?)",
-                            (dt, consumption)
-                        )
-                        inserted += 1
-                    else:
-                        skipped += 1
+                    if raw_data and 'interval_reading' in raw_data:
+                        # Convertir les données
+                        data_list = []
+                        for reading in raw_data['interval_reading']:
+                            value = int(reading['value'])
+                            # W pendant 30min -> kWh
+                            consumption = (value * 0.5) / 1000
+                            data_list.append({
+                                'datetime': reading['date'],
+                                'consumption_kwh': consumption
+                            })
                         
+                        # Insérer (sans écraser)
+                        ins, skip = cls._insert_data(data_list)
+                        total_inserted += ins
+                        total_skipped += skip
+                        cls._progress['total_inserted'] = total_inserted
+                        cls._progress['total_skipped'] = total_skipped
+                        print(f"[Scheduler] -> {ins} insérées, {skip} déjà présentes")
+                    
                 except Exception as e:
-                    print(f"[Linky Scheduler] Erreur insertion: {e}")
-                    continue
+                    print(f"[Scheduler] Erreur semaine {week_num}/{year}: {e}")
             
-            print(f"[Linky Scheduler] Terminé: {inserted} nouvelles mesures, {skipped} déjà présentes")
-            
-        except Exception as e:
-            print(f"[Linky Scheduler] Erreur: {e}")
+            current_week_start = week_end
+        
+        # Terminé
+        cls._progress['running'] = False
+        cls._progress['status'] = 'completed'
+        cls._progress['message'] = f"Terminé! {total_inserted} mesures insérées, {total_skipped} déjà présentes"
+        
+        print(f"[Linky Scheduler] Terminé!")
+        print(f"  - Semaines analysées: {weeks_processed}")
+        print(f"  - Semaines avec données manquantes: {weeks_with_missing}")
+        print(f"  - Mesures insérées: {total_inserted}")
+        print(f"  - Mesures déjà présentes: {total_skipped}")
     
     @classmethod
-    def fetch_now(cls):
+    def fetch_now(cls, db_instance=None):
         """Forcer une récupération immédiate (pour test ou bouton manuel)"""
-        cls._fetch_recent_data()
+        if db_instance:
+            cls._db = db_instance
+        if cls._db is None:
+            print("[Linky Scheduler] Erreur: pas de connexion à la base de données")
+            return
+        cls._fetch_missing_data_3years()

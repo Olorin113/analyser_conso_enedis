@@ -437,7 +437,7 @@ document.getElementById('clearLinkyTokens')?.addEventListener('click', async () 
 
 // Récupérer les données
 document.getElementById('fetchLinkyBtn')?.addEventListener('click', async () => {
-    if (!confirm('Cette opération va récupérer vos données de consommation de la dernière année depuis Enedis. Cela peut prendre quelques minutes. Continuer ?')) {
+    if (!confirm('Cette opération va scanner 3 ans de données et récupérer ce qui manque. Cela peut prendre plusieurs minutes (rate limit 5s entre chaque appel). Continuer ?')) {
         return;
     }
     
@@ -446,18 +446,15 @@ document.getElementById('fetchLinkyBtn')?.addEventListener('click', async () => 
     btn.textContent = '⏳ Récupération...';
     
     linkyProgress.classList.remove('hidden');
-    linkyProgressBar.style.width = '10%';
+    linkyProgressBar.style.width = '0%';
     linkyProgressBar.style.background = 'var(--primary-color)';
-    linkyProgressText.textContent = 'Connexion à l\'API Enedis...';
+    linkyProgressText.textContent = 'Lancement de la récupération...';
     
     try {
-        linkyProgressBar.style.width = '30%';
-        linkyProgressText.textContent = 'Récupération des données...';
-        
-        const response = await fetch('/api/linky/fetch', {
+        // Lancer la récupération en arrière-plan
+        const response = await fetch('/api/linky/fetch-now', {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({days: 365})
+            headers: {'Content-Type': 'application/json'}
         });
         
         const data = await response.json();
@@ -466,13 +463,42 @@ document.getElementById('fetchLinkyBtn')?.addEventListener('click', async () => 
             throw new Error(data.error);
         }
         
-        linkyProgressBar.style.width = '100%';
-        linkyProgressText.textContent = `✅ ${data.inserted} mesures importées!`;
-        
-        alert(`✅ Récupération terminée!\n\n${data.inserted} nouvelles mesures ajoutées\n${data.skipped} mesures déjà présentes\n\nTotal récupéré: ${data.total_fetched}`);
-        
-        // Recharger après 2 secondes
-        setTimeout(() => window.location.reload(), 2000);
+        // Polling de la progression toutes les 2 secondes
+        const progressInterval = setInterval(async () => {
+            try {
+                const progResponse = await fetch('/api/linky/progress');
+                const prog = await progResponse.json();
+                
+                if (prog.total_weeks > 0) {
+                    const percent = Math.round((prog.current_week / prog.total_weeks) * 100);
+                    linkyProgressBar.style.width = `${percent}%`;
+                    linkyProgressText.innerHTML = `
+                        <strong>${prog.message}</strong><br>
+                        <small>📊 ${prog.total_inserted} insérées | ⏭️ ${prog.total_skipped} déjà présentes | 🔍 ${prog.weeks_with_missing} semaines avec données manquantes</small>
+                    `;
+                }
+                
+                // Vérifier si terminé
+                if (!prog.running && prog.status !== 'idle') {
+                    clearInterval(progressInterval);
+                    
+                    if (prog.status === 'completed') {
+                        linkyProgressBar.style.width = '100%';
+                        linkyProgressBar.style.background = 'var(--success-color)';
+                        linkyProgressText.innerHTML = `✅ <strong>Terminé!</strong><br><small>${prog.total_inserted} mesures insérées, ${prog.total_skipped} déjà présentes</small>`;
+                        btn.disabled = false;
+                        btn.textContent = '📥 Récupérer les données';
+                        
+                        // Recharger après 3 secondes
+                        setTimeout(() => window.location.reload(), 3000);
+                    } else if (prog.status === 'error') {
+                        throw new Error(prog.message);
+                    }
+                }
+            } catch (e) {
+                console.error('Erreur polling progression:', e);
+            }
+        }, 2000);
         
     } catch (error) {
         console.error('Erreur fetch Linky:', error);
@@ -480,7 +506,6 @@ document.getElementById('fetchLinkyBtn')?.addEventListener('click', async () => 
         linkyProgressBar.style.background = 'var(--danger-color)';
         linkyProgressText.textContent = `❌ Erreur: ${error.message}`;
         alert(`❌ Erreur: ${error.message}\n\nSi votre token est expiré, récupérez-en un nouveau sur conso.boris.sh`);
-    } finally {
         btn.disabled = false;
         btn.textContent = '📥 Récupérer les données';
     }
