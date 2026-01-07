@@ -462,9 +462,9 @@ class LinkyScheduler:
         
         api = LinkyAPI(token=tokens['token'], prm=tokens.get('prm'))
         
-        # Date de début : 3 ans en arrière
+        # Date de début : 2 ans en arrière (limite Enedis)
         end_date = datetime.now() - timedelta(days=2)  # J-2 car Enedis a du retard
-        start_date = end_date - timedelta(days=3*365)
+        start_date = end_date - timedelta(days=2*365)
         
         # Calculer le nombre total de semaines
         total_weeks = ((end_date - start_date).days // 7) + 1
