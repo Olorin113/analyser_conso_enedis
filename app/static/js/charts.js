@@ -325,9 +325,30 @@ analyzeBtn.addEventListener('click', () => {
     });
 });
 
-// Ajouter un contrat par défaut au chargement
-window.addEventListener('DOMContentLoaded', () => {
-    addContractBtn.click();
+// Charger les contrats au démarrage
+window.addEventListener('DOMContentLoaded', async () => {
+    // Charger les contrats existants
+    try {
+        const response = await fetch('/api/contracts');
+        const data = await response.json();
+        
+        if (data.success && data.contracts && data.contracts.length > 0) {
+            // Charger les contrats existants
+            data.contracts.forEach((contract, index) => {
+                const contractElement = createContractElement(contractCounter, contract);
+                contractsList.appendChild(contractElement);
+                contractCounter++;
+            });
+        } else {
+            // Aucun contrat en base, ajouter un contrat vide par défaut
+            addContractBtn.click();
+        }
+    } catch (error) {
+        console.error('Erreur chargement contrats:', error);
+        // En cas d'erreur, ajouter un contrat vide
+        addContractBtn.click();
+    }
+    
     // Vérifier le statut Linky au chargement
     checkLinkyStatus();
 });

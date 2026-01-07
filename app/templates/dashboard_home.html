@@ -39,6 +39,10 @@
                     <p class="stat-value">{{ '{:,.2f}'.format(stats.total_kwh).replace(',', ' ') if stats else 0 }} kWh</p>
                 </div>
                 <div class="stat-card">
+                    <h3>Coût total</h3>
+                    <p class="stat-value">{{ '{:,.2f}'.format(stats.total_cost_euro).replace(',', ' ') if stats and stats.total_cost_euro is not none else 'N/A' }} €</p>
+                </div>
+                <div class="stat-card">
                     <h3>Moyenne par mesure</h3>
                     <p class="stat-value">{{ stats.avg_kwh if stats else 0 }} kW</p>
                 </div>

@@ -250,7 +250,7 @@ class Database:
         conn.close()
     
     def get_stats_summary(self):
-        """Obtenir un résumé des statistiques"""
+        """Obtenir un résumé des statistiques avec coût total"""
         conn = self.get_connection()
         cursor = conn.cursor()
         
@@ -263,17 +263,58 @@ class Database:
                 AVG(consumption_kwh) as avg_kwh
             FROM measurements
         ''')
-        
         result = cursor.fetchone()
-        conn.close()
         
+        # Calcul du coût total
+        cursor.execute('SELECT * FROM contracts ORDER BY start_date')
+        contracts = cursor.fetchall()
+        
+        # Récupérer toutes les mesures pour calculer le coût
+        df = pd.read_sql_query('SELECT datetime, consumption_kwh FROM measurements', conn)
+        conn.close()
+        total_cost = 0.0
+        if len(df) > 0 and contracts:
+            df['datetime'] = pd.to_datetime(df['datetime'])
+            # Préparer les contrats
+            contract_list = []
+            for row in contracts:
+                contract_list.append({
+                    'provider': row[1],
+                    'start_date': row[2],
+                    'end_date': row[3],
+                    'has_hphc': bool(row[4]),
+                    'price_normal': row[5],
+                    'price_hp': row[6],
+                    'price_hc': row[7],
+                    'subscription_price': row[8],
+                    'hc_periods': json.loads(row[9]) if row[9] else []
+                })
+            # Fonction pour trouver le contrat applicable à une date
+            def get_contract_for_date(dt):
+                for c in contract_list:
+                    if c['start_date'] <= dt.strftime('%Y-%m-%d') <= c['end_date']:
+                        return c
+                return contract_list[-1] if contract_list else None
+            # Fonction de calcul du prix pour une ligne
+            def calculate_price(row):
+                contract = get_contract_for_date(row['datetime'])
+                if not contract:
+                    return 0.0
+                if contract['has_hphc']:
+                    # HP/HC non géré ici, on prend HP par défaut
+                    return row['consumption_kwh'] * (contract['price_hp'] or 0)
+                else:
+                    return row['consumption_kwh'] * (contract['price_normal'] or 0)
+            df['price_euro'] = df.apply(calculate_price, axis=1)
+            total_cost = df['price_euro'].sum()
         if result and result[0]:
             return {
                 'total_measurements': result[0],
                 'first_date': result[1],
                 'last_date': result[2],
                 'total_kwh': round(result[3], 2) if result[3] else 0,
-                'avg_kwh': round(result[4], 4) if result[4] else 0
+                'avg_kwh': round(result[4], 4) if result[4] else 0,
+                'total_cost_euro': round(total_cost, 2)
             }
         return None
     

@@ -104,6 +104,18 @@ def upload_file():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/contracts', methods=['GET'])
+def get_contracts():
+    """Récupérer les contrats sauvegardés"""
+    try:
+        contracts = db.load_contracts()
+        return jsonify({
+            'success': True,
+            'contracts': contracts
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/configure', methods=['POST'])
 def configure():
     try:
