@@ -125,12 +125,31 @@ def configure():
         # Sauvegarder les contrats en base
         if 'contracts' in config:
             db.save_contracts(config['contracts'])
+            # Déclencher le recalcul des tarifs en arrière-plan
+            return jsonify({
+                'success': True,
+                'message': 'Configuration enregistrée, recalcul des tarifs en cours...',
+                'recalculate': True
+            })
         
         return jsonify({
             'success': True,
             'message': 'Configuration enregistrée'
         })
     
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/recalculate_tarifs', methods=['POST'])
+def recalculate_tarifs():
+    """Recalculer tous les tarifs (streaming avec progression)"""
+    try:
+        def generate():
+            for progress, total in db.recalculate_all_tarifs():
+                yield f"data: {json.dumps({'progress': progress, 'total': total})}\n\n"
+            yield f"data: {json.dumps({'done': True})}\n\n"
+        
+        return app.response_class(generate(), mimetype='text/event-stream')
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -178,48 +197,110 @@ def analysis_page():
 
 @app.route('/api/data', methods=['POST'])
 def get_filtered_data():
-    """API pour obtenir les données filtrées (AVEC GRAPHIQUE)"""
+    """API pour obtenir les données filtrées (AVEC GRAPHIQUE) - utilise tables pré-calculées"""
     try:
         filters = request.json
+        filter_type = filters.get('filter_type', 'range')  # range, year, month, day
         
-        contracts = db.load_contracts()
-        if contracts:
-            processor.set_config({'contracts': contracts})
+        conn = db.get_connection()
         
-        if 'year' in filters or 'month' in filters or 'day' in filters:
-            df = db.get_measurements_by_period(
-                year=filters.get('year'),
-                month=filters.get('month'),
-                day=filters.get('day')
-            )
-        else:
-            df = db.get_measurements(
-                start_date=filters.get('start_date'),
-                end_date=filters.get('end_date')
-            )
+        # Choisir la table selon la granularité
+        if filter_type == 'day' or filter_type == 'range':
+            # Utiliser tarif_heures pour afficher heure par heure
+            if 'year' in filters and 'month' in filters and 'day' in filters:
+                # Jour spécifique
+                date_str = f"{filters['year']}-{filters['month']:02d}-{filters['day']:02d}"
+                query = '''
+                    SELECT datetime, consumption_kwh, cost_euro
+                    FROM tarif_heures
+                    WHERE date(datetime) = ?
+                    ORDER BY datetime
+                '''
+                params = [date_str]
+            else:
+                # Plage de dates
+                query = '''
+                    SELECT datetime, consumption_kwh, cost_euro
+                    FROM tarif_heures
+                    WHERE datetime >= ? AND datetime <= ?
+                    ORDER BY datetime
+                '''
+                params = [filters.get('start_date'), filters.get('end_date')]
+            
+            df = pd.read_sql_query(query, conn, params=params)
+            
+            if len(df) == 0:
+                conn.close()
+                return jsonify({'error': 'Aucune donnée pour cette période'}), 404
+            
+            # Pour affichage heure par heure
+            df['datetime'] = pd.to_datetime(df['datetime'])
+            chart_data = {
+                'labels': [dt.strftime('%Y-%m-%d %H:%M') for dt in df['datetime']],
+                'values': df['consumption_kwh'].tolist(),
+                'costs': df['cost_euro'].tolist()
+            }
+            
+        elif filter_type == 'month':
+            # Utiliser tarif_jour pour afficher jour par jour dans le mois
+            year_month = f"{filters['year']}-{filters['month']:02d}"
+            query = '''
+                SELECT date, consumption_kwh, cost_euro
+                FROM tarif_jour
+                WHERE strftime('%Y-%m', date) = ?
+                ORDER BY date
+            '''
+            df = pd.read_sql_query(query, conn, params=[year_month])
+            
+            if len(df) == 0:
+                conn.close()
+                return jsonify({'error': 'Aucune donnée pour ce mois'}), 404
+            
+            chart_data = {
+                'labels': df['date'].tolist(),
+                'values': df['consumption_kwh'].tolist(),
+                'costs': df['cost_euro'].tolist()
+            }
+            
+        elif filter_type == 'year':
+            # Utiliser tarif_mois pour afficher mois par mois
+            year_str = str(filters['year'])
+            query = '''
+                SELECT year_month, consumption_kwh, cost_euro
+                FROM tarif_mois
+                WHERE year_month LIKE ?
+                ORDER BY year_month
+            '''
+            df = pd.read_sql_query(query, conn, params=[f"{year_str}%"])
+            
+            if len(df) == 0:
+                conn.close()
+                return jsonify({'error': 'Aucune donnée pour cette année'}), 404
+            
+            chart_data = {
+                'labels': df['year_month'].tolist(),
+                'values': df['consumption_kwh'].tolist(),
+                'costs': df['cost_euro'].tolist()
+            }
         
-        if len(df) == 0:
-            return jsonify({'error': 'Aucune donnée pour cette période'}), 404
+        conn.close()
         
-        processor.df = df
+        # Calculer stats globales
+        total_consumption = df['consumption_kwh'].sum()
+        total_cost = df['cost_euro'].sum()
         
-        # Stats rapides
-        stats = processor.calculate_statistics_from_df()
-        
-        # Données pour graphique par jour (somme par jour)
-        df['date'] = df['datetime'].dt.date
-        daily_data = df.groupby('date')['consumption_kwh'].sum().reset_index()
-        
-        chart_data = {
-            'labels': [str(d) for d in daily_data['date']],
-            'values': daily_data['consumption_kwh'].tolist()
+        stats = {
+            'total_consumption_kwh': round(total_consumption, 2),
+            'total_cost_euro': round(total_cost, 2),
+            'avg_price_per_kwh': round(total_cost / total_consumption, 4) if total_consumption > 0 else 0,
+            'data_points': len(df)
         }
         
         return jsonify({
             'success': True,
             'chart_data': chart_data,
             'stats': stats,
-            'data_points': len(df)
+            'granularity': filter_type
         })
     
     except Exception as e:

@@ -9,8 +9,7 @@
 <body>
     <div class="container">
         <header>
-            <h1>📊 Analyses</h1>
-            <p>Explorez votre consommation par périodes</p>
+            <h2>📊 Analyses</h2>
             <div style="margin-top: 15px;">
                 <a href="/configuration" class="btn btn-secondary">⚙️ Configuration</a>
                 <a href="/" class="btn btn-secondary">📈 Dashboard Simple</a>
@@ -18,6 +17,16 @@
         </header>
 
         {% if has_data %}
+        <!-- Résultats de l'analyse -->
+        <div id="resultsSection" class="hidden">
+            <div class="card">
+                <h2>📊 Résultats</h2>
+                <div id="statsResults" class="stats-grid"></div>
+            </div>
+            
+            <div id="chartsResults"></div>
+        </div>
+
         <div class="card">
             <h2>📅 Filtres de Période</h2>
             
@@ -95,16 +104,6 @@
             </button>
         </div>
 
-        <!-- Résultats de l'analyse -->
-        <div id="resultsSection" class="hidden">
-            <div class="card">
-                <h2>📊 Résultats</h2>
-                <div id="statsResults" class="stats-grid"></div>
-            </div>
-            
-            <div id="chartsResults"></div>
-        </div>
-
         {% else %}
         <div class="card" style="text-align: center; padding: 60px;">
             <h2>📭 Aucune donnée disponible</h2>
@@ -114,8 +113,9 @@
         {% endif %}
     </div>
 
-    <!-- Chart.js au lieu de Plotly -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="{{ url_for('static', filename='js/analysis.js') }}"></script>
+    <!-- Chart.js (version standard) -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="{{ url_for('static', filename='js/analysis.js') }}?v=3"></script>
 </body>
 </html>
+

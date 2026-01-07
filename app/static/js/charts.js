@@ -332,6 +332,11 @@ saveConfigBtn.addEventListener('click', () => {
     .then(data => {
         if (data.success) {
             alert('✅ Configuration enregistrée!');
+            
+            // Si recalcul nécessaire, afficher la progression
+            if (data.recalculate) {
+                showRecalculateProgress();
+            }
         } else {
             alert('❌ Erreur: ' + data.error);
         }
@@ -340,6 +345,65 @@ saveConfigBtn.addEventListener('click', () => {
         alert('❌ Erreur: ' + error.message);
     });
 });
+
+// Fonction pour afficher la progression du recalcul
+function showRecalculateProgress() {
+    const progressDiv = document.createElement('div');
+    progressDiv.id = 'recalculateProgressModal';
+    progressDiv.style.cssText = `
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: white;
+        padding: 30px;
+        border-radius: 12px;
+        box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        z-index: 9999;
+        min-width: 400px;
+    `;
+    progressDiv.innerHTML = `
+        <h3 style="margin-top: 0;">⚙️ Recalcul des tarifs</h3>
+        <p id="recalcProgressText">Initialisation...</p>
+        <div class="progress-bar" style="height: 30px; background: #e0e0e0; border-radius: 15px; overflow: hidden; margin: 15px 0;">
+            <div id="recalcProgressBar" style="height: 100%; background: linear-gradient(90deg, #4CAF50, #2196F3); transition: width 0.3s; width: 0%;"></div>
+        </div>
+        <small style="color: #666;">Cette opération peut prendre quelques secondes...</small>
+    `;
+    document.body.appendChild(progressDiv);
+    
+    // Connexion EventSource pour recevoir la progression
+    const eventSource = new EventSource('/api/recalculate_tarifs');
+    
+    eventSource.onmessage = function(event) {
+        const data = JSON.parse(event.data);
+        
+        if (data.done) {
+            document.getElementById('recalcProgressText').textContent = '✅ Terminé !';
+            document.getElementById('recalcProgressBar').style.width = '100%';
+            eventSource.close();
+            
+            setTimeout(() => {
+                document.body.removeChild(progressDiv);
+            }, 1500);
+        } else {
+            const percent = Math.round((data.progress / data.total) * 100);
+            document.getElementById('recalcProgressText').textContent = 
+                `Traitement: ${data.progress} / ${data.total} mesures (${percent}%)`;
+            document.getElementById('recalcProgressBar').style.width = percent + '%';
+        }
+    };
+    
+    eventSource.onerror = function() {
+        document.getElementById('recalcProgressText').textContent = '❌ Erreur lors du recalcul';
+        eventSource.close();
+        
+        setTimeout(() => {
+            document.body.removeChild(progressDiv);
+        }, 2000);
+    };
+}
+
 
 // Analyse des données
 analyzeBtn.addEventListener('click', () => {

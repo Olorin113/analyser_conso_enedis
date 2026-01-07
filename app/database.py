@@ -68,16 +68,56 @@ class Database:
             )
         ''')
         
+        # Table tarif_heures (agrégation horaire avec coût)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS tarif_heures (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                datetime TEXT NOT NULL,
+                consumption_kwh REAL NOT NULL,
+                cost_euro REAL NOT NULL,
+                contract_id INTEGER,
+                UNIQUE(datetime)
+            )
+        ''')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_tarif_heures_datetime ON tarif_heures(datetime)')
+        
+        # Table tarif_jour (agrégation journalière avec coût)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS tarif_jour (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL,
+                consumption_kwh REAL NOT NULL,
+                cost_euro REAL NOT NULL,
+                UNIQUE(date)
+            )
+        ''')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_tarif_jour_date ON tarif_jour(date)')
+        
+        # Table tarif_mois (agrégation mensuelle avec coût)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS tarif_mois (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                year_month TEXT NOT NULL,
+                consumption_kwh REAL NOT NULL,
+                cost_euro REAL NOT NULL,
+                UNIQUE(year_month)
+            )
+        ''')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_tarif_mois_year_month ON tarif_mois(year_month)')
+        
         conn.commit()
         conn.close()
     
     def insert_measurements(self, df, source_file='unknown'):
-        """Insérer des mesures depuis un DataFrame"""
+        """Insérer des mesures depuis un DataFrame et calculer les tarifs"""
         conn = self.get_connection()
         cursor = conn.cursor()
         
         inserted = 0
         skipped = 0
+        
+        # Charger les contrats une seule fois
+        contracts = self.load_contracts()
         
         for _, row in df.iterrows():
             try:
@@ -92,6 +132,8 @@ class Database:
                 ))
                 if cursor.rowcount > 0:
                     inserted += 1
+                    # Calculer et stocker les tarifs
+                    self._update_tarifs_for_measurement(cursor, row['datetime'], float(row['consumption_kwh']), contracts)
                 else:
                     skipped += 1
             except Exception as e:
@@ -375,4 +417,113 @@ class Database:
         missing_ranges.append((range_start, range_end))
         
         return missing_ranges
+
+
+    def _get_contract_for_datetime(self, dt, contracts):
+        """Trouver le contrat applicable à une date/heure donnée"""
+        dt_str = dt.strftime('%Y-%m-%d') if hasattr(dt, 'strftime') else dt[:10]
+        for contract in contracts:
+            if contract['start_date'] <= dt_str <= contract['end_date']:
+                return contract
+        return None
+    
+    def _calculate_cost(self, dt, consumption_kwh, contract):
+        """Calculer le coût pour une mesure avec un contrat"""
+        if not contract:
+            return 0.0
+        
+        if contract['has_hphc']:
+            # Heures creuses : vérifier les périodes HC
+            hour = dt.hour if hasattr(dt, 'hour') else int(dt[11:13])
+            is_hc = False
+            for period in contract.get('hc_periods', []):
+                if '-' in period:
+                    start_h, end_h = period.split('-')
+                    start = int(start_h.split(':')[0])
+                    end = int(end_h.split(':')[0])
+                    if start <= hour < end or (end < start and (hour >= start or hour < end)):
+                        is_hc = True
+                        break
+            price = contract['price_hc'] if is_hc else contract['price_hp']
+        else:
+            price = contract['price_normal']
+        
+        return consumption_kwh * (price or 0.0)
+    
+    def _update_tarifs_for_measurement(self, cursor, dt, consumption_kwh, contracts):
+        """Mettre à jour les tables de tarifs pour une mesure"""
+        contract = self._get_contract_for_datetime(dt, contracts)
+        if not contract:
+            return
+        
+        cost = self._calculate_cost(dt, consumption_kwh, contract)
+        dt_iso = dt.isoformat() if hasattr(dt, 'isoformat') else dt
+        date_str = dt_iso[:10]
+        year_month = dt_iso[:7]
+        
+        # Tarif heures
+        cursor.execute('''
+            INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro, contract_id)
+            VALUES (?, ?, ?, ?)
+        ''', (dt_iso, consumption_kwh, cost, contract.get('id', 0)))
+        
+        # Tarif jour - agrégation
+        cursor.execute('''
+            SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+            FROM tarif_heures
+            WHERE date(datetime) = ?
+        ''', (date_str,))
+        day_sum = cursor.fetchone()
+        cursor.execute('''
+            INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro)
+            VALUES (?, ?, ?)
+        ''', (date_str, day_sum[0], day_sum[1]))
+        
+        # Tarif mois - agrégation
+        cursor.execute('''
+            SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+            FROM tarif_jour
+            WHERE strftime('%Y-%m', date) = ?
+        ''', (year_month,))
+        month_sum = cursor.fetchone()
+        cursor.execute('''
+            INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro)
+            VALUES (?, ?, ?)
+        ''', (year_month, month_sum[0], month_sum[1]))
+    
+    def recalculate_all_tarifs(self):
+        """Recalculer tous les tarifs depuis les measurements (lors changement contrats)"""
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        
+        # Vider les tables de tarifs
+        cursor.execute('DELETE FROM tarif_heures')
+        cursor.execute('DELETE FROM tarif_jour')
+        cursor.execute('DELETE FROM tarif_mois')
+        
+        # Charger les contrats
+        contracts = self.load_contracts()
+        if not contracts:
+            conn.commit()
+            conn.close()
+            return 0
+        
+        # Récupérer toutes les mesures
+        cursor.execute('SELECT datetime, consumption_kwh FROM measurements ORDER BY datetime')
+        measurements = cursor.fetchall()
+        
+        total = len(measurements)
+        for i, (dt_str, consumption) in enumerate(measurements):
+            dt = datetime.fromisoformat(dt_str)
+            self._update_tarifs_for_measurement(cursor, dt, consumption, contracts)
+            
+            # Yield progress every 100 rows
+            if (i + 1) % 100 == 0:
+                conn.commit()
+                yield (i + 1, total)
+        
+        conn.commit()
+        conn.close()
+        yield (total, total)
+
 

@@ -83,7 +83,7 @@ fetch('/api/stats')
 // Analyser la période sélectionnée
 analyzeBtn.addEventListener('click', () => {
     const type = filterType.value;
-    let filters = {};
+    let filters = { filter_type: type };
     
     switch(type) {
         case 'range':
@@ -119,7 +119,7 @@ analyzeBtn.addEventListener('click', () => {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            displayResults(data);
+            displayResults(data, type);
             resultsSection.classList.remove('hidden');
             resultsSection.scrollIntoView({ behavior: 'smooth' });
         } else {
@@ -136,7 +136,7 @@ analyzeBtn.addEventListener('click', () => {
     });
 });
 
-function displayResults(data) {
+function displayResults(data, filterType) {
     // Afficher les statistiques
     const statsResults = document.getElementById('statsResults');
     const stats = data.stats;
@@ -151,30 +151,56 @@ function displayResults(data) {
             <p class="stat-value">${stats.total_cost_euro} €</p>
         </div>
         <div class="stat-card">
-            <h3>Moyenne journalière</h3>
-            <p class="stat-value">${stats.avg_daily_kwh} kWh</p>
+            <h3>Prix moyen/kWh</h3>
+            <p class="stat-value">${stats.avg_price_per_kwh} €</p>
         </div>
         <div class="stat-card">
-            <h3>Coût mensuel estimé</h3>
-            <p class="stat-value">${stats.estimated_monthly_cost} €</p>
-        </div>
-        <div class="stat-card">
-            <h3>Puissance max</h3>
-            <p class="stat-value">${stats.max_power_kw} kW</p>
+            <h3>Nombre de points</h3>
+            <p class="stat-value">${stats.data_points}</p>
         </div>
     `;
     
-    // GRAPHIQUE EN BARRES PAR JOUR
+    // Déterminer le label selon la granularité
+    let xAxisLabel = 'Date';
+    let datasetLabel = 'Consommation (kWh)';
+    
+    if (filterType === 'day') {
+        xAxisLabel = 'Heure';
+        datasetLabel = 'Consommation horaire (kWh)';
+    } else if (filterType === 'month') {
+        xAxisLabel = 'Jour';
+        datasetLabel = 'Consommation journalière (kWh)';
+    } else if (filterType === 'year') {
+        xAxisLabel = 'Mois';
+        datasetLabel = 'Consommation mensuelle (kWh)';
+    } else {
+        // range - déterminer selon nombre de points
+        if (data.stats.data_points <= 48) {
+            xAxisLabel = 'Date/Heure';
+            datasetLabel = 'Consommation horaire (kWh)';
+        } else {
+            xAxisLabel = 'Date';
+            datasetLabel = 'Consommation (kWh)';
+        }
+    }
+    
+    // GRAPHIQUE EN BARRES
     const chartsResults = document.getElementById('chartsResults');
-    chartsResults.innerHTML = '<canvas id="dailyChart" style="max-height: 400px;"></canvas>';
+    chartsResults.innerHTML = '<div class="card"><canvas id="dailyChart" style="max-height: 500px;"></canvas></div>';
     
     const ctx = document.getElementById('dailyChart').getContext('2d');
-    new Chart(ctx, {
+    
+    // Destruction du graphique précédent si existe
+    if (window.myChart) {
+        window.myChart.destroy();
+    }
+    
+    window.myChart = new Chart(ctx, {
         type: 'bar',
         data: {
             labels: data.chart_data.labels,
             datasets: [{
-                label: 'Consommation journalière (kWh)',
+                label: datasetLabel,
                 data: data.chart_data.values,
                 backgroundColor: 'rgba(52, 152, 219, 0.6)',
                 borderColor: 'rgba(52, 152, 219, 1)',
@@ -195,7 +221,11 @@ function displayResults(data) {
                 x: {
                     title: {
                         display: true,
-                        text: 'Date'
+                        text: xAxisLabel
+                    },
+                    ticks: {
+                        maxRotation: 45,
+                        minRotation: 45
                     }
                 }
             },
@@ -207,7 +237,11 @@ function displayResults(data) {
                 tooltip: {
                     callbacks: {
                         label: function(context) {
-                            return context.parsed.y.toFixed(2) + ' kWh';
+                            const cost = data.chart_data.costs[context.dataIndex];
+                            return [
+                                context.parsed.y.toFixed(2) + ' kWh',
+                                'Coût: ' + cost.toFixed(2) + ' €'
+                            ];
                         }
                     }
                 }
