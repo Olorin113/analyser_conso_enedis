@@ -158,10 +158,6 @@ def analyze():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@app.route('/dashboard')
-def dashboard():
-    return render_template('dashboard.html')
-
 if __name__ == '__main__':
     # Démarrer le scheduler pour récupération automatique à minuit
     LinkyScheduler.start(db)
@@ -182,7 +178,7 @@ def analysis_page():
 
 @app.route('/api/data', methods=['POST'])
 def get_filtered_data():
-    """API pour obtenir les données filtrées (ULTRA OPTIMISÉ)"""
+    """API pour obtenir les données filtrées (AVEC GRAPHIQUE)"""
     try:
         filters = request.json
         
@@ -207,12 +203,21 @@ def get_filtered_data():
         
         processor.df = df
         
-        # SEULEMENT LES STATS, PAS DE GRAPHIQUES
+        # Stats rapides
         stats = processor.calculate_statistics_from_df()
+        
+        # Données pour graphique par jour (somme par jour)
+        df['date'] = df['datetime'].dt.date
+        daily_data = df.groupby('date')['consumption_kwh'].sum().reset_index()
+        
+        chart_data = {
+            'labels': [str(d) for d in daily_data['date']],
+            'values': daily_data['consumption_kwh'].tolist()
+        }
         
         return jsonify({
             'success': True,
-            'charts': {},  # Vide pour aller vite
+            'chart_data': chart_data,
             'stats': stats,
             'data_points': len(df)
         })

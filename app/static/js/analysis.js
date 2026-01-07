@@ -164,7 +164,54 @@ function displayResults(data) {
         </div>
     `;
     
-    // PAS DE GRAPHIQUES = INSTANTANÉ
+    // GRAPHIQUE EN BARRES PAR JOUR
     const chartsResults = document.getElementById('chartsResults');
-    chartsResults.innerHTML = '<div class="card"><p style="text-align: center; color: #7f8c8d;">Les graphiques ont été désactivés pour accélérer l\'analyse</p></div>';
+    chartsResults.innerHTML = '<canvas id="dailyChart" style="max-height: 400px;"></canvas>';
+    
+    const ctx = document.getElementById('dailyChart').getContext('2d');
+    new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: data.chart_data.labels,
+            datasets: [{
+                label: 'Consommation journalière (kWh)',
+                data: data.chart_data.values,
+                backgroundColor: 'rgba(52, 152, 219, 0.6)',
+                borderColor: 'rgba(52, 152, 219, 1)',
+                borderWidth: 1
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: true,
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: 'Consommation (kWh)'
+                    }
+                },
+                x: {
+                    title: {
+                        display: true,
+                        text: 'Date'
+                    }
+                }
+            },
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top'
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            return context.parsed.y.toFixed(2) + ' kWh';
+                        }
+                    }
+                }
+            }
+        }
+    });
 }

@@ -439,38 +439,34 @@ class ElectricityDataProcessor:
         return charts
     
     def calculate_statistics_from_df(self):
-        """Calcule les statistiques depuis le DataFrame en mémoire (ULTRA OPTIMISÉ)"""
+        """Calcule les statistiques depuis le DataFrame en mémoire (ULTRA RAPIDE)"""
         if self.df is None or len(self.df) == 0:
             return {}
         
         df = self.df.copy()
         
-        # OPTIMISATION MAJEURE: Sous-échantillonner pour les calculs de prix
-        # On n'a pas besoin de calculer le prix exact sur 50000 points
-        df_sample = df
-        if len(df) > 5000:
-            # Prendre un échantillon représentatif pour le calcul du coût
-            step = len(df) // 5000
-            df_sample = df.iloc[::step].copy()
-        
-        # Calcul du prix seulement sur l'échantillon
-        df_sample['price_euro'] = df_sample.apply(self.calculate_price, axis=1)
-        
-        # Statistiques de base (rapide, vectorisé)
+        # Statistiques de base (vectorisé = ultra rapide)
         total_consumption = df['consumption_kwh'].sum()
         days = (df['datetime'].max() - df['datetime'].min()).days + 1
         avg_daily = df.groupby(df['datetime'].dt.date)['consumption_kwh'].sum().mean()
         
-        # Coût estimé basé sur l'échantillon
-        avg_price_per_kwh = df_sample['price_euro'].sum() / df_sample['consumption_kwh'].sum()
+        # CALCUL SIMPLIFIÉ DU COÛT : utiliser le prix moyen du premier contrat
+        avg_price_per_kwh = 0.20  # Prix par défaut
+        monthly_subscription = 12.44  # Abonnement par défaut
+        
+        if self.contracts and len(self.contracts) > 0:
+            first_contract = self.contracts[0]
+            if first_contract.get('has_hphc'):
+                # Moyenne HP/HC (approximation 60% HP, 40% HC)
+                avg_price_per_kwh = (first_contract.get('price_hp', 0.22) * 0.6 + 
+                                    first_contract.get('price_hc', 0.16) * 0.4)
+            else:
+                avg_price_per_kwh = first_contract.get('price_normal', 0.20)
+            
+            monthly_subscription = first_contract.get('subscription_price', 12.44)
+        
+        # Calcul du coût (simple multiplication)
         total_cost = total_consumption * avg_price_per_kwh
-        
-        # Abonnement mensuel moyen
-        monthly_subscription = 0
-        if self.contracts:
-            total_sub = sum(c.get('subscription_price', 12.44) for c in self.contracts)
-            monthly_subscription = total_sub / len(self.contracts)
-        
         monthly_cost = (total_cost / max(days, 1)) * 30 + monthly_subscription
         
         stats = {
