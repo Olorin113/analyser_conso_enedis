@@ -374,15 +374,6 @@ class ElectricityDataProcessor:
             step = len(df) // 5000
             df = df.iloc[::step].copy()
         
-        df['hour'] = df['datetime'].dt.hour
-        df['date'] = df['datetime'].dt.date
-        
-        # Optimisation: calculs vectorisés au lieu de apply()
-        # Pré-calculer le contrat pour chaque ligne une seule fois
-        df['contract'] = df['datetime'].apply(lambda x: self.get_contract_for_date(x)['provider'])
-        df['is_hc'] = df.apply(lambda row: self.is_heures_creuses(row['datetime'], self.get_contract_for_date(row['datetime'])), axis=1)
-        df['price_euro'] = df.apply(self.calculate_price, axis=1)
-        
         charts = {}
         
         # 1. Graphique de consommation (simplifié)
@@ -448,26 +439,37 @@ class ElectricityDataProcessor:
         return charts
     
     def calculate_statistics_from_df(self):
-        """Calcule les statistiques depuis le DataFrame en mémoire"""
+        """Calcule les statistiques depuis le DataFrame en mémoire (ULTRA OPTIMISÉ)"""
         if self.df is None or len(self.df) == 0:
             return {}
         
         df = self.df.copy()
-        df['price_euro'] = df.apply(self.calculate_price, axis=1)
-        df['contract'] = df['datetime'].apply(lambda x: self.get_contract_for_date(x)['provider'])
         
+        # OPTIMISATION MAJEURE: Sous-échantillonner pour les calculs de prix
+        # On n'a pas besoin de calculer le prix exact sur 50000 points
+        df_sample = df
+        if len(df) > 5000:
+            # Prendre un échantillon représentatif pour le calcul du coût
+            step = len(df) // 5000
+            df_sample = df.iloc[::step].copy()
+        
+        # Calcul du prix seulement sur l'échantillon
+        df_sample['price_euro'] = df_sample.apply(self.calculate_price, axis=1)
+        
+        # Statistiques de base (rapide, vectorisé)
         total_consumption = df['consumption_kwh'].sum()
-        total_cost = df['price_euro'].sum()
-        
         days = (df['datetime'].max() - df['datetime'].min()).days + 1
         avg_daily = df.groupby(df['datetime'].dt.date)['consumption_kwh'].sum().mean()
         
+        # Coût estimé basé sur l'échantillon
+        avg_price_per_kwh = df_sample['price_euro'].sum() / df_sample['consumption_kwh'].sum()
+        total_cost = total_consumption * avg_price_per_kwh
+        
+        # Abonnement mensuel moyen
         monthly_subscription = 0
-        for contract in self.contracts:
-            start = datetime.strptime(contract['start_date'], '%Y-%m-%d')
-            end = datetime.strptime(contract['end_date'], '%Y-%m-%d')
-            contract_days = (end - start).days + 1
-            monthly_subscription += (contract_days / max(days, 1)) * contract.get('subscription_price', 12.44)
+        if self.contracts:
+            total_sub = sum(c.get('subscription_price', 12.44) for c in self.contracts)
+            monthly_subscription = total_sub / len(self.contracts)
         
         monthly_cost = (total_cost / max(days, 1)) * 30 + monthly_subscription
         
