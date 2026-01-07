@@ -1,5 +1,6 @@
 """
 Gestion de l'authentification OAuth2 avec Enedis
+Mode Client Credentials pour authentification automatique (machine-to-machine)
 """
 import requests
 import json
@@ -8,56 +9,39 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode, parse_qs, urlparse
 
 class EnedisOAuth:
-    """Gestionnaire OAuth2 pour l'API Enedis"""
+    """Gestionnaire OAuth2 pour l'API Enedis - Mode Client Credentials"""
     
-    AUTH_URL = "https://gw.hml.api.enedis.fr/v1/oauth2/authorize"
+    # URLs API Enedis (environnement homologation)
     TOKEN_URL = "https://gw.hml.api.enedis.fr/v1/oauth2/token"
     TOKEN_FILE = "/tmp/enedis_token.json"
+    CREDENTIALS_FILE = "/tmp/enedis_credentials.json"
     
-    def __init__(self, client_id=None, client_secret=None, redirect_uri=None):
+    def __init__(self, client_id=None, client_secret=None):
         """
         Initialiser le gestionnaire OAuth
         
         Args:
             client_id: ID client de l'application Enedis
             client_secret: Secret client de l'application
-            redirect_uri: URI de redirection configurée
         """
         self.client_id = client_id
         self.client_secret = client_secret
-        self.redirect_uri = redirect_uri
     
-    def get_authorization_url(self):
+    def authenticate(self):
         """
-        Générer l'URL d'autorisation Enedis
+        Authentification automatique via Client Credentials Grant
+        Pas d'interaction utilisateur requise
         
         Returns:
-            URL complète pour l'autorisation
+            dict avec access_token, expires_in, etc.
         """
-        params = {
-            'response_type': 'code',
-            'client_id': self.client_id,
-            'redirect_uri': self.redirect_uri,
-            'scope': 'openid'
-        }
-        return f"{self.AUTH_URL}?{urlencode(params)}"
-    
-    def exchange_code_for_token(self, authorization_code):
-        """
-        Échanger le code d'autorisation contre un access token
+        if not self.client_id or not self.client_secret:
+            raise Exception("Client ID et Client Secret requis")
         
-        Args:
-            authorization_code: Code reçu après autorisation
-            
-        Returns:
-            dict avec access_token, refresh_token, expires_in, etc.
-        """
         data = {
-            'grant_type': 'authorization_code',
+            'grant_type': 'client_credentials',
             'client_id': self.client_id,
-            'client_secret': self.client_secret,
-            'code': authorization_code,
-            'redirect_uri': self.redirect_uri
+            'client_secret': self.client_secret
         }
         
         try:
@@ -79,50 +63,54 @@ class EnedisOAuth:
                 self.save_token(token_data)
                 return token_data
             else:
-                raise Exception(f"Erreur lors de l'échange du code: {response.status_code} - {response.text}")
+                raise Exception(f"Erreur d'authentification: {response.status_code} - {response.text}")
                 
         except requests.exceptions.RequestException as e:
-            raise Exception(f"Erreur de connexion: {e}")
+            raise Exception(f"Erreur de connexion à l'API Enedis: {e}")
     
-    def refresh_access_token(self, refresh_token):
+    @classmethod
+    def save_credentials(cls, client_id, client_secret):
         """
-        Rafraîchir l'access token avec le refresh token
+        Sauvegarder les credentials pour réutilisation
         
         Args:
-            refresh_token: Token de rafraîchissement
-            
-        Returns:
-            dict avec le nouveau access_token
+            client_id: ID client
+            client_secret: Secret client
         """
-        data = {
-            'grant_type': 'refresh_token',
-            'client_id': self.client_id,
-            'client_secret': self.client_secret,
-            'refresh_token': refresh_token
-        }
-        
         try:
-            response = requests.post(
-                self.TOKEN_URL,
-                data=data,
-                headers={'Content-Type': 'application/x-www-form-urlencoded'},
-                timeout=30
-            )
-            
-            if response.status_code == 200:
-                token_data = response.json()
-                token_data['expires_at'] = (
-                    datetime.now() + timedelta(seconds=token_data.get('expires_in', 3600))
-                ).isoformat()
-                
-                # Sauvegarder le nouveau token
-                self.save_token(token_data)
-                return token_data
-            else:
-                raise Exception(f"Erreur lors du refresh: {response.status_code} - {response.text}")
-                
-        except requests.exceptions.RequestException as e:
-            raise Exception(f"Erreur de connexion: {e}")
+            with open(cls.CREDENTIALS_FILE, 'w') as f:
+                json.dump({
+                    'client_id': client_id,
+                    'client_secret': client_secret
+                }, f)
+        except Exception as e:
+            print(f"Erreur lors de la sauvegarde des credentials: {e}")
+    
+    @classmethod
+    def load_credentials(cls):
+        """
+        Charger les credentials sauvegardés
+        
+        Returns:
+            tuple (client_id, client_secret) ou (None, None)
+        """
+        try:
+            if os.path.exists(cls.CREDENTIALS_FILE):
+                with open(cls.CREDENTIALS_FILE, 'r') as f:
+                    creds = json.load(f)
+                    return creds.get('client_id'), creds.get('client_secret')
+        except Exception as e:
+            print(f"Erreur lors du chargement des credentials: {e}")
+        return None, None
+    
+    @classmethod
+    def clear_credentials(cls):
+        """Supprimer les credentials sauvegardés"""
+        try:
+            if os.path.exists(cls.CREDENTIALS_FILE):
+                os.remove(cls.CREDENTIALS_FILE)
+        except Exception as e:
+            print(f"Erreur lors de la suppression des credentials: {e}")
     
     def save_token(self, token_data):
         """
@@ -176,7 +164,7 @@ class EnedisOAuth:
     @staticmethod
     def get_valid_token():
         """
-        Obtenir un token valide (recharge si nécessaire)
+        Obtenir un token valide (rafraîchit automatiquement si expiré)
         
         Returns:
             str: Access token valide ou None
@@ -186,18 +174,20 @@ class EnedisOAuth:
         if not token_data:
             return None
         
-        # Si le token est encore valide
+        # Si le token est encore valide, le retourner
         if EnedisOAuth.is_token_valid():
             return token_data.get('access_token')
         
-        # Si on a un refresh token, essayer de rafraîchir
-        if 'refresh_token' in token_data:
+        # Token expiré - essayer de rafraîchir automatiquement
+        client_id, client_secret = EnedisOAuth.load_credentials()
+        
+        if client_id and client_secret:
             try:
-                # Note: on ne peut pas rafraîchir sans client_id/secret
-                # L'utilisateur devra se ré-authentifier
-                pass
-            except:
-                pass
+                oauth = EnedisOAuth(client_id, client_secret)
+                new_token = oauth.authenticate()
+                return new_token.get('access_token')
+            except Exception as e:
+                print(f"Erreur lors du rafraîchissement automatique: {e}")
         
         return None
     

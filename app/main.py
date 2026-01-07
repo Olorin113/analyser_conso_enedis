@@ -347,28 +347,26 @@ def enedis_oauth_status():
 
 @app.route('/api/enedis/oauth/authorize', methods=['POST'])
 def enedis_oauth_authorize():
-    """Générer l'URL d'autorisation"""
+    """Authentification automatique via Client Credentials (sans interaction utilisateur)"""
     try:
         data = request.json
         client_id = data.get('client_id')
         client_secret = data.get('client_secret')
-        redirect_uri = data.get('redirect_uri')
         
-        if not all([client_id, client_secret, redirect_uri]):
-            return jsonify({'error': 'Client ID, Secret et Redirect URI requis'}), 400
+        if not all([client_id, client_secret]):
+            return jsonify({'error': 'Client ID et Client Secret requis'}), 400
         
-        # Stocker temporairement dans la session (ne pas persister)
-        session['oauth_client_id'] = client_id
-        session['oauth_client_secret'] = client_secret
-        session['oauth_redirect_uri'] = redirect_uri
+        # Sauvegarder les credentials pour réutilisation automatique
+        EnedisOAuth.save_credentials(client_id, client_secret)
         
-        # Créer l'instance OAuth
-        oauth = EnedisOAuth(client_id, client_secret, redirect_uri)
-        auth_url = oauth.get_authorization_url()
+        # Authentification automatique via Client Credentials
+        oauth = EnedisOAuth(client_id, client_secret)
+        token_data = oauth.authenticate()
         
         return jsonify({
             'success': True,
-            'authorization_url': auth_url
+            'message': 'Authentification réussie',
+            'expires_at': token_data.get('expires_at')
         })
     
     except Exception as e:
@@ -377,108 +375,41 @@ def enedis_oauth_authorize():
             'error': str(e)
         }), 500
 
-@app.route('/enedis/callback')
-def enedis_callback():
-    """Callback OAuth après autorisation"""
+@app.route('/api/enedis/oauth/refresh', methods=['POST'])
+def enedis_oauth_refresh():
+    """Rafraîchir automatiquement le token avec les credentials sauvegardés"""
     try:
-        # Récupérer le code d'autorisation
-        code = request.args.get('code')
-        error = request.args.get('error')
+        # Charger les credentials sauvegardés
+        client_id, client_secret = EnedisOAuth.load_credentials()
         
-        if error:
-            return f"""
-            <html>
-                <body>
-                    <h2>❌ Erreur d'autorisation</h2>
-                    <p>{error}</p>
-                    <script>
-                        setTimeout(() => window.close(), 3000);
-                    </script>
-                </body>
-            </html>
-            """
+        if not client_id or not client_secret:
+            return jsonify({
+                'success': False,
+                'error': 'Aucun credentials sauvegardés. Veuillez configurer Client ID et Secret.'
+            }), 400
         
-        if not code:
-            return "Aucun code d'autorisation reçu", 400
+        # Ré-authentification automatique
+        oauth = EnedisOAuth(client_id, client_secret)
+        token_data = oauth.authenticate()
         
-        # Récupérer les credentials depuis la session
-        client_id = session.get('oauth_client_id')
-        client_secret = session.get('oauth_client_secret')
-        redirect_uri = session.get('oauth_redirect_uri')
-        
-        if not all([client_id, client_secret, redirect_uri]):
-            return "Session expirée, recommencez le processus", 400
-        
-        # Échanger le code contre un token
-        oauth = EnedisOAuth(client_id, client_secret, redirect_uri)
-        token_data = oauth.exchange_code_for_token(code)
-        
-        # Nettoyer la session (ne pas garder les secrets)
-        session.pop('oauth_client_id', None)
-        session.pop('oauth_client_secret', None)
-        session.pop('oauth_redirect_uri', None)
-        
-        return f"""
-        <html>
-            <head>
-                <style>
-                    body {{
-                        font-family: Arial, sans-serif;
-                        display: flex;
-                        justify-content: center;
-                        align-items: center;
-                        height: 100vh;
-                        margin: 0;
-                        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-                    }}
-                    .success-box {{
-                        background: white;
-                        padding: 40px;
-                        border-radius: 10px;
-                        box-shadow: 0 4px 20px rgba(0,0,0,0.2);
-                        text-align: center;
-                    }}
-                    .success-icon {{
-                        font-size: 64px;
-                        margin-bottom: 20px;
-                    }}
-                </style>
-            </head>
-            <body>
-                <div class="success-box">
-                    <div class="success-icon">✅</div>
-                    <h2>Connexion réussie!</h2>
-                    <p>Vous êtes maintenant connecté à Enedis.</p>
-                    <p>Cette fenêtre va se fermer automatiquement...</p>
-                </div>
-                <script>
-                    if (window.opener) {{
-                        window.opener.postMessage({{type: 'enedis_auth_success'}}, '*');
-                    }}
-                    setTimeout(() => window.close(), 2000);
-                </script>
-            </body>
-        </html>
-        """
+        return jsonify({
+            'success': True,
+            'message': 'Token rafraîchi avec succès',
+            'expires_at': token_data.get('expires_at')
+        })
     
     except Exception as e:
-        return f"""
-        <html>
-            <body>
-                <h2>❌ Erreur</h2>
-                <p>{str(e)}</p>
-                <script>
-                    setTimeout(() => window.close(), 5000);
-                </script>
-            </body>
-        </html>
-        """, 500
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
 
 @app.route('/api/enedis/oauth/disconnect', methods=['POST'])
 def enedis_oauth_disconnect():
-    """Déconnecter et supprimer le token"""
+    """Déconnecter et supprimer le token et les credentials"""
     try:
         EnedisOAuth.clear_token()
+        EnedisOAuth.clear_credentials()
         return jsonify({
             'success': True,
             'message': 'Déconnecté avec succès'

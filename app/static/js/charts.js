@@ -367,29 +367,27 @@ async function checkEnedisStatus() {
     }
 }
 
-// Connexion OAuth Enedis
+// Connexion OAuth Enedis (automatique via Client Credentials)
 connectEnedisBtn.addEventListener('click', async () => {
     const clientId = document.getElementById('enedisClientId').value.trim();
     const clientSecret = document.getElementById('enedisClientSecret').value.trim();
-    const redirectUri = document.getElementById('enedisRedirectUri').value.trim();
     
-    if (!clientId || !clientSecret || !redirectUri) {
-        alert('⚠️ Veuillez renseigner tous les champs OAuth');
+    if (!clientId || !clientSecret) {
+        alert('⚠️ Veuillez renseigner le Client ID et le Client Secret');
         return;
     }
     
     try {
         connectEnedisBtn.disabled = true;
-        connectEnedisBtn.textContent = '⏳ Connexion...';
+        connectEnedisBtn.textContent = '⏳ Authentification en cours...';
         
-        // Obtenir l'URL d'autorisation
+        // Authentification automatique via Client Credentials
         const response = await fetch('/api/enedis/oauth/authorize', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
                 client_id: clientId,
-                client_secret: clientSecret,
-                redirect_uri: redirectUri
+                client_secret: clientSecret
             })
         });
         
@@ -399,28 +397,14 @@ connectEnedisBtn.addEventListener('click', async () => {
             throw new Error(data.error);
         }
         
-        // Ouvrir la fenêtre d'autorisation
-        const authWindow = window.open(
-            data.authorization_url,
-            'Enedis Authorization',
-            'width=600,height=700'
-        );
+        // Effacer les champs sensibles (ne pas les garder affichés)
+        document.getElementById('enedisClientId').value = '';
+        document.getElementById('enedisClientSecret').value = '';
         
-        // Écouter le message de succès
-        window.addEventListener('message', function handler(event) {
-            if (event.data.type === 'enedis_auth_success') {
-                window.removeEventListener('message', handler);
-                
-                // Effacer les champs (ne pas les garder)
-                document.getElementById('enedisClientId').value = '';
-                document.getElementById('enedisClientSecret').value = '';
-                
-                // Recharger le statut
-                checkEnedisStatus();
-                
-                alert('✅ Connexion à Enedis réussie!');
-            }
-        });
+        // Recharger le statut
+        checkEnedisStatus();
+        
+        alert('✅ Connexion à Enedis réussie!');
         
     } catch (error) {
         console.error('Erreur OAuth:', error);
