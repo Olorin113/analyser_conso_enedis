@@ -2,10 +2,16 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Installation des dépendances système
+# Installation des dépendances système + Node.js
 RUN apt-get update && apt-get install -y \
     gcc \
+    curl \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs \
     && rm -rf /var/lib/apt/lists/*
+
+# Installation du package npm linky globalement
+RUN npm install -g linky
 
 # Copie des fichiers de requirements
 COPY requirements.txt .

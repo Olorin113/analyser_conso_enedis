@@ -328,4 +328,160 @@ analyzeBtn.addEventListener('click', () => {
 // Ajouter un contrat par défaut au chargement
 window.addEventListener('DOMContentLoaded', () => {
     addContractBtn.click();
+    // Vérifier le statut Linky au chargement
+    checkLinkyStatus();
+});
+
+
+// ============== GESTION LINKY API ==============
+
+const linkyStatusText = document.getElementById('linkyStatusText');
+const linkyForm = document.getElementById('linkyForm');
+const linkyFetchSection = document.getElementById('linkyFetchSection');
+const linkyProgress = document.getElementById('linkyProgress');
+const linkyProgressBar = document.getElementById('linkyProgressBar');
+const linkyProgressText = document.getElementById('linkyProgressText');
+
+// Vérifier le statut des tokens Linky
+async function checkLinkyStatus() {
+    try {
+        const response = await fetch('/api/linky/status');
+        const data = await response.json();
+        
+        if (data.configured) {
+            linkyStatusText.textContent = `✅ Configuré (PRM: ${data.prm})`;
+            linkyStatusText.style.color = '#2ecc71';
+            linkyFetchSection.style.display = 'block';
+            // Masquer le formulaire mais garder les instructions visibles
+            document.querySelectorAll('#linkyForm .form-group').forEach(el => {
+                if (el.querySelector('input')) el.style.display = 'none';
+            });
+            document.querySelector('#saveLinkyTokens').style.display = 'none';
+        } else {
+            linkyStatusText.textContent = '❌ Non configuré';
+            linkyStatusText.style.color = '#e74c3c';
+            linkyFetchSection.style.display = 'none';
+            document.querySelectorAll('#linkyForm .form-group').forEach(el => el.style.display = 'block');
+            document.querySelector('#saveLinkyTokens').style.display = 'inline-block';
+        }
+    } catch (error) {
+        console.error('Erreur status Linky:', error);
+    }
+}
+
+// Sauvegarder le token
+document.getElementById('saveLinkyTokens')?.addEventListener('click', async () => {
+    const prm = document.getElementById('linkyPRM').value.trim();
+    const token = document.getElementById('linkyToken').value.trim();
+    
+    if (!prm || !token) {
+        alert('⚠️ Veuillez remplir tous les champs (PRM et Token)');
+        return;
+    }
+    
+    if (prm.length !== 14 || !/^\d+$/.test(prm)) {
+        alert('⚠️ Le PRM doit contenir exactement 14 chiffres');
+        return;
+    }
+    
+    try {
+        const btn = document.getElementById('saveLinkyTokens');
+        btn.disabled = true;
+        btn.textContent = '⏳ Sauvegarde...';
+        
+        const response = await fetch('/api/linky/save-tokens', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                prm: prm,
+                token: token
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (!data.success) {
+            throw new Error(data.error);
+        }
+        
+        // Effacer le champ sensible
+        document.getElementById('linkyToken').value = '';
+        
+        alert('✅ Token sauvegardé avec succès!');
+        checkLinkyStatus();
+        
+    } catch (error) {
+        console.error('Erreur sauvegarde token:', error);
+        alert(`❌ Erreur: ${error.message}`);
+    } finally {
+        const btn = document.getElementById('saveLinkyTokens');
+        btn.disabled = false;
+        btn.textContent = '💾 Sauvegarder le token';
+    }
+});
+
+// Supprimer le token
+document.getElementById('clearLinkyTokens')?.addEventListener('click', async () => {
+    if (!confirm('Voulez-vous vraiment supprimer le token ? Vous devrez en récupérer un nouveau sur conso.boris.sh')) {
+        return;
+    }
+    
+    try {
+        await fetch('/api/linky/clear-tokens', {method: 'POST'});
+        alert('✅ Token supprimé');
+        checkLinkyStatus();
+    } catch (error) {
+        console.error('Erreur suppression token:', error);
+    }
+});
+
+// Récupérer les données
+document.getElementById('fetchLinkyBtn')?.addEventListener('click', async () => {
+    if (!confirm('Cette opération va récupérer vos données de consommation de la dernière année depuis Enedis. Cela peut prendre quelques minutes. Continuer ?')) {
+        return;
+    }
+    
+    const btn = document.getElementById('fetchLinkyBtn');
+    btn.disabled = true;
+    btn.textContent = '⏳ Récupération...';
+    
+    linkyProgress.classList.remove('hidden');
+    linkyProgressBar.style.width = '10%';
+    linkyProgressBar.style.background = 'var(--primary-color)';
+    linkyProgressText.textContent = 'Connexion à l\'API Enedis...';
+    
+    try {
+        linkyProgressBar.style.width = '30%';
+        linkyProgressText.textContent = 'Récupération des données...';
+        
+        const response = await fetch('/api/linky/fetch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({days: 365})
+        });
+        
+        const data = await response.json();
+        
+        if (!data.success) {
+            throw new Error(data.error);
+        }
+        
+        linkyProgressBar.style.width = '100%';
+        linkyProgressText.textContent = `✅ ${data.inserted} mesures importées!`;
+        
+        alert(`✅ Récupération terminée!\n\n${data.inserted} nouvelles mesures ajoutées\n${data.skipped} mesures déjà présentes\n\nTotal récupéré: ${data.total_fetched}`);
+        
+        // Recharger après 2 secondes
+        setTimeout(() => window.location.reload(), 2000);
+        
+    } catch (error) {
+        console.error('Erreur fetch Linky:', error);
+        linkyProgressBar.style.width = '100%';
+        linkyProgressBar.style.background = 'var(--danger-color)';
+        linkyProgressText.textContent = `❌ Erreur: ${error.message}`;
+        alert(`❌ Erreur: ${error.message}\n\nSi votre token est expiré, récupérez-en un nouveau sur conso.boris.sh`);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '📥 Récupérer les données';
+    }
 });

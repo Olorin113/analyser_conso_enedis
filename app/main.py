@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from data_processor import ElectricityDataProcessor
 from config import Config
 from database import Database
+from linky_api import LinkyAPI, LinkyScheduler
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -148,6 +149,8 @@ def dashboard():
     return render_template('dashboard.html')
 
 if __name__ == '__main__':
+    # Démarrer le scheduler pour récupération automatique à minuit
+    LinkyScheduler.start(db)
     app.run(host='0.0.0.0', port=5000, debug=False)
 
 
@@ -214,77 +217,64 @@ def get_stats():
         'date_range': date_range
     })
 
-@app.route('/api/enedis/fetch', methods=['POST'])
-def fetch_enedis_data():
-    """
-    Endpoint pour récupérer les données depuis Enedis
-    Utilise le token OAuth stocké
-    """
+@app.route('/api/linky/fetch-now', methods=['POST'])
+def linky_fetch_now():
+    """Forcer une récupération immédiate des données Linky (pour test)"""
+    try:
+        LinkyScheduler._db = db
+        LinkyScheduler.fetch_now()
+        return jsonify({
+            'success': True,
+            'message': 'Récupération forcée lancée'
+        })
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
+
+
+# ============== ENDPOINTS LINKY API ==============
+
+@app.route('/api/linky/status', methods=['GET'])
+def linky_status():
+    """Vérifier si des tokens Linky sont configurés"""
+    tokens = LinkyAPI.load_tokens()
+    has_tokens = LinkyAPI.has_tokens()
+    
+    return jsonify({
+        'success': True,
+        'configured': has_tokens,
+        'prm': tokens.get('prm') if tokens else None,
+        'saved_at': tokens.get('saved_at') if tokens else None
+    })
+
+@app.route('/api/linky/save-tokens', methods=['POST'])
+def linky_save_tokens():
+    """Sauvegarder le token Linky"""
     try:
         data = request.json
-        prm = data.get('prm')
+        prm = data.get('prm', '').strip()
+        token = data.get('token', '').strip()
         
-        if not prm:
-            return jsonify({'error': 'PRM requis'}), 400
-        
-        # Vérifier qu'on a un token valide
-        access_token = EnedisOAuth.get_valid_token()
-        if not access_token:
-            return jsonify({
-                'error': 'Non authentifié. Veuillez vous connecter d\'abord.'
-            }), 401
-        
-        # Initialiser l'API Enedis
-        enedis = EnedisAPI(access_token, prm)
-        
-        # Calculer la période (3 ans depuis aujourd'hui)
-        end_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        start_date = end_date - timedelta(days=3*365)
-        
-        # Détecter les plages de dates manquantes
-        missing_ranges = db.get_missing_date_ranges(start_date, end_date)
-        
-        if not missing_ranges:
-            return jsonify({
-                'success': True,
-                'message': 'Aucune donnée manquante, la base est complète',
-                'inserted': 0
-            })
-        
-        # Variable pour suivre la progression
-        progress_info = {'current': 0, 'total': 0}
-        
-        def progress_callback(percent, current, total):
-            progress_info['current'] = current
-            progress_info['total'] = total
-        
-        # Récupérer les données manquantes
-        df = enedis.fetch_data_by_weeks(
-            start_date, 
-            end_date, 
-            missing_ranges, 
-            progress_callback
-        )
-        
-        if df is None or len(df) == 0:
+        if not prm or not token:
             return jsonify({
                 'success': False,
-                'error': 'Aucune donnée récupérée depuis Enedis'
+                'error': 'PRM et Token sont requis'
             }), 400
         
-        # Insérer les données dans la base
-        inserted, skipped = db.insert_measurements(df, 'enedis_api')
+        if len(prm) != 14 or not prm.isdigit():
+            return jsonify({
+                'success': False,
+                'error': 'Le PRM doit contenir exactement 14 chiffres'
+            }), 400
         
-        # Logger l'import
-        db.log_upload('enedis_api', inserted)
+        # Sauvegarder le token
+        LinkyAPI.save_tokens(prm, token)
         
         return jsonify({
             'success': True,
-            'message': f'{inserted} nouvelles mesures récupérées',
-            'inserted': inserted,
-            'skipped': skipped,
-            'total_fetched': len(df),
-            'missing_ranges_count': len(missing_ranges)
+            'message': 'Token sauvegardé avec succès'
         })
     
     except Exception as e:
@@ -292,33 +282,96 @@ def fetch_enedis_data():
             'success': False,
             'error': str(e)
         }), 500
-@app.route('/api/enedis/check-missing', methods=['GET'])
-def check_missing_data():
-    """
-    Vérifier quelles données sont manquantes dans la base
-    """
+
+@app.route('/api/linky/clear-tokens', methods=['POST'])
+def linky_clear_tokens():
+    """Supprimer les tokens Linky"""
     try:
-        end_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        start_date = end_date - timedelta(days=3*365)
+        LinkyAPI.clear_tokens()
+        return jsonify({
+            'success': True,
+            'message': 'Tokens supprimés'
+        })
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
+
+@app.route('/api/linky/fetch', methods=['POST'])
+def linky_fetch():
+    """Récupérer les données depuis l'API Enedis via le token Linky"""
+    try:
+        tokens = LinkyAPI.load_tokens()
         
-        missing_ranges = db.get_missing_date_ranges(start_date, end_date)
+        if not tokens:
+            return jsonify({
+                'success': False,
+                'error': 'Aucun token configuré. Veuillez d\'abord sauvegarder votre token.'
+            }), 400
         
-        # Calculer le nombre total d'heures manquantes
-        total_missing_hours = 0
-        for start, end in missing_ranges:
-            total_missing_hours += int((end - start).total_seconds() / 3600) + 1
+        # Créer le client API
+        api = LinkyAPI(
+            token=tokens['token'],
+            prm=tokens['prm']
+        )
+        
+        # Paramètres de la requête
+        data = request.json or {}
+        days_back = data.get('days', 365)  # Par défaut 1 an
+        
+        # Calculer les dates
+        end_date = datetime.now().date()
+        start_date = end_date - timedelta(days=days_back)
+        
+        # Récupérer les données (courbe de charge par demi-heure)
+        consumption_data = api.get_consumption_for_period(
+            start_date.strftime('%Y-%m-%d'),
+            end_date.strftime('%Y-%m-%d'),
+            interval='30min'
+        )
+        
+        if not consumption_data:
+            return jsonify({
+                'success': False,
+                'error': 'Aucune donnée retournée par l\'API Enedis'
+            }), 400
+        
+        # Insérer dans la base de données
+        inserted = 0
+        skipped = 0
+        
+        for entry in consumption_data:
+            try:
+                # Parser la date
+                dt = datetime.strptime(entry['datetime'], '%Y-%m-%d %H:%M:%S')
+                consumption = entry['consumption_kwh']
+                
+                # Vérifier si la donnée existe déjà
+                existing = db.execute_query(
+                    "SELECT id FROM consumption WHERE timestamp = ?",
+                    (dt,)
+                )
+                
+                if not existing:
+                    db.execute_query(
+                        "INSERT INTO consumption (timestamp, consumption_kwh) VALUES (?, ?)",
+                        (dt, consumption)
+                    )
+                    inserted += 1
+                else:
+                    skipped += 1
+                    
+            except Exception as e:
+                print(f"Erreur insertion: {e}")
+                continue
         
         return jsonify({
             'success': True,
-            'missing_ranges': [
-                {
-                    'start': start.isoformat(),
-                    'end': end.isoformat()
-                }
-                for start, end in missing_ranges
-            ],
-            'total_missing_hours': total_missing_hours,
-            'has_missing_data': len(missing_ranges) > 0
+            'message': f'{inserted} mesures importées, {skipped} déjà présentes',
+            'inserted': inserted,
+            'skipped': skipped,
+            'total_fetched': len(consumption_data)
         })
     
     except Exception as e:
