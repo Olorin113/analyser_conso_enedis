@@ -1,0 +1,17 @@
+# Dépendances principales de l'application
+# Compilez avec: pip-compile requirements.in
+
+# Framework web
+Flask
+
+# Traitement de données
+pandas
+
+# Visualisation
+plotly
+
+# Serveur WSGI production
+gunicorn
+
+# Requêtes HTTP (API Enedis)
+requests
