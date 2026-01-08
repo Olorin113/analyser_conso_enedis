@@ -180,6 +180,25 @@ function displayResults(data, filterType) {
         }
     }
     
+    // Formater les labels selon la granularité
+    let formattedLabels = data.chart_data.labels.map((label, idx) => {
+        if (filterType === 'day') {
+            // Heure : "14h" ou "14:30"
+            const date = new Date(label);
+            return date.getHours() + 'h';
+        } else if (filterType === 'month') {
+            // Jour : "01", "02", "15", "31"
+            return label.split('-')[2] || label;
+        } else if (filterType === 'year') {
+            // Mois : "Jan", "Fév", "Mar"
+            const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+            const month = label.split('-')[1];
+            return monthNames[parseInt(month) - 1] || label;
+        } else {
+            return label;
+        }
+    });
+    
     // GRAPHIQUE avec Apache ECharts
     const chartsResults = document.getElementById('chartsResults');
     chartsResults.innerHTML = '<div class="card"><div id="chart" style="width:100%; height:500px;"></div></div>';
@@ -192,6 +211,9 @@ function displayResults(data, filterType) {
     // Initialiser ECharts
     const chartDom = document.getElementById('chart');
     window.myChart = echarts.init(chartDom);
+    
+    // Déterminer si on affiche les prix au-dessus (uniquement si < 30 barres visibles)
+    const showPriceLabels = data.chart_data.values.length <= 30;
     
     // Configuration ECharts
     const option = {
@@ -207,10 +229,10 @@ function displayResults(data, filterType) {
             trigger: 'axis',
             formatter: function(params) {
                 const param = params[0];
-                const label = data.chart_data.labels[param.dataIndex];
+                const originalLabel = data.chart_data.labels[param.dataIndex];
                 const consumption = data.chart_data.values[param.dataIndex];
                 const cost = data.chart_data.costs[param.dataIndex];
-                return `<strong>${label}</strong><br/>` +
+                return `<strong>${originalLabel}</strong><br/>` +
                        `Consommation: <strong>${consumption.toFixed(2)} kWh</strong><br/>` +
                        `Coût: <strong>${cost.toFixed(2)} €</strong>`;
             }
@@ -232,18 +254,19 @@ function displayResults(data, filterType) {
             left: '3%',
             right: '4%',
             bottom: '15%',
-            top: '15%',
+            top: showPriceLabels ? '20%' : '15%',
             containLabel: true
         },
         xAxis: {
             type: 'category',
-            data: data.chart_data.labels,
+            data: formattedLabels,
             name: xAxisLabel,
             nameLocation: 'middle',
             nameGap: 30,
             axisLabel: {
                 rotate: 45,
-                interval: 'auto'
+                interval: 0,
+                fontSize: 11
             }
         },
         yAxis: {
@@ -259,7 +282,7 @@ function displayResults(data, filterType) {
                 color: '#3498db'
             },
             label: {
-                show: true,
+                show: showPriceLabels,
                 position: 'top',
                 formatter: function(params) {
                     const cost = data.chart_data.costs[params.dataIndex];

@@ -140,7 +140,7 @@ def configure():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@app.route('/api/recalculate_tarifs', methods=['POST'])
+@app.route('/api/recalculate_tarifs', methods=['GET', 'POST'])
 def recalculate_tarifs():
     """Recalculer tous les tarifs (streaming avec progression)"""
     try:
