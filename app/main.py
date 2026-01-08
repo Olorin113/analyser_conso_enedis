@@ -221,45 +221,82 @@ def get_filtered_data():
         data_points = 0
         
         # Choisir la table selon la granularité
-        if filter_type == 'day' or filter_type == 'range':
-            # Utiliser tarif_heures pour afficher heure par heure
-            if 'year' in filters and 'month' in filters and 'day' in filters:
-                # Jour spécifique
-                date_str = f"{filters['year']}-{filters['month']:02d}-{filters['day']:02d}"
+
+        if filter_type == 'day':
+            # Comparaison des jours d'un mois ebash: sqlite3: command not foundntre toutes les années
+            month = int(filters.get('month'))
+            # Optionnel : année sélectionnée pour focus (non utilisé ici)
+            query_years = '''
+                SELECT DISTINCT strftime('%Y', date) as year
+                FROM tarif_jour
+                ORDER BY year DESC
+            '''
+            df_years = pd.read_sql_query(query_years, conn)
+            if len(df_years) == 0:
+                conn.close()
+                return jsonify({'error': 'Aucune donnée disponible'}), 404
+            all_years_data = {}
+            max_days = 31
+            for year in df_years['year'].tolist():
                 query = '''
-                    SELECT datetime, consumption_kwh, cost_euro
-                    FROM tarif_heures
-                    WHERE date(datetime) = ?
-                    ORDER BY datetime
+                    SELECT 
+                        CAST(strftime('%d', date) AS INTEGER) as day,
+                        SUM(consumption_kwh) as total_consumption,
+                        SUM(cost_euro) as total_cost
+                    FROM tarif_jour
+                    WHERE strftime('%Y', date) = ? AND strftime('%m', date) = ?
+                    GROUP BY day
+                    ORDER BY day
                 '''
-                params = [date_str]
-            else:
-                # Plage de dates
-                query = '''
-                    SELECT datetime, consumption_kwh, cost_euro
-                    FROM tarif_heures
-                    WHERE datetime >= ? AND datetime <= ?
-                    ORDER BY datetime
-                '''
-                params = [filters.get('start_date'), filters.get('end_date')]
-            
+                df_days = pd.read_sql_query(query, conn, params=[year, f"{month:02d}"])
+                values_by_day = [None] * max_days
+                costs_by_day = [None] * max_days
+                for _, row in df_days.iterrows():
+                    day_idx = int(row['day']) - 1
+                    values_by_day[day_idx] = row['total_consumption']
+                    costs_by_day[day_idx] = row['total_cost']
+                all_years_data[year] = {
+                    'values': values_by_day,
+                    'costs': costs_by_day
+                }
+            chart_data = {
+                'type': 'month_comparison',
+                'selected_month': str(month),
+                'labels': list(range(1, max_days + 1)),  # Jours 1 à 31
+                'series': []
+            }
+            for year in sorted(all_years_data.keys(), reverse=True):
+                data = all_years_data[year]
+                chart_data['series'].append({
+                    'year': year,
+                    'values': data['values'],
+                    'costs': data['costs']
+                })
+            total_consumption = sum([sum([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
+            total_cost = sum([sum([c for c in data['costs'] if c is not None]) for data in all_years_data.values()])
+            data_points = sum([len([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
+
+        elif filter_type == 'range':
+            # Plage de dates classique (heure par heure)
+            query = '''
+                SELECT datetime, consumption_kwh, cost_euro
+                FROM tarif_heures
+                WHERE datetime >= ? AND datetime <= ?
+                ORDER BY datetime
+            '''
+            params = [filters.get('start_date'), filters.get('end_date')]
             df = pd.read_sql_query(query, conn, params=params)
-            
             if len(df) == 0:
                 conn.close()
                 return jsonify({'error': 'Aucune donnée pour cette période'}), 404
-            
-            # Pour affichage heure par heure
             df['datetime'] = pd.to_datetime(df['datetime'])
-            df = df.sort_values('datetime')  # Tri explicite par datetime
-            df = df.reset_index(drop=True)  # Réinitialiser l'index
-            
+            df = df.sort_values('datetime')
+            df = df.reset_index(drop=True)
             chart_data = {
                 'labels': [dt.strftime('%Y-%m-%d %H:%M') for dt in df['datetime']],
                 'values': df['consumption_kwh'].tolist(),
                 'costs': df['cost_euro'].tolist()
             }
-
             total_consumption = float(df['consumption_kwh'].sum())
             total_cost = float(df['cost_euro'].sum())
             data_points = int(len(df))

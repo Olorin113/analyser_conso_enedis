@@ -28,8 +28,6 @@ filterType.addEventListener('change', (e) => {
             break;
         case 'day':
             dayFilter.classList.remove('hidden');
-            if (monthModeWrapper) monthModeWrapper.classList.add('hidden');
-            if (monthSeriesTypeWrapper) monthSeriesTypeWrapper.classList.add('hidden');
             break;
     }
 });
@@ -48,8 +46,8 @@ fetch('/api/stats')
             // Remplir les sélecteurs d'année (seulement s'ils existent)
             const yearSelect = document.getElementById('yearSelect');
             const monthYear = document.getElementById('monthYear');
-            
-            if (yearSelect || monthYear) {
+            const dayYearSelect = document.getElementById('dayYearSelect');
+            if (yearSelect || monthYear || dayYearSelect) {
                 for (let year = minYear; year <= maxYear; year++) {
                     if (yearSelect) {
                         const option1 = document.createElement('option');
@@ -57,34 +55,36 @@ fetch('/api/stats')
                         option1.textContent = year;
                         yearSelect.appendChild(option1);
                     }
-                    
                     if (monthYear) {
                         const option2 = document.createElement('option');
                         option2.value = year;
                         option2.textContent = year;
                         monthYear.appendChild(option2);
                     }
+                    if (dayYearSelect) {
+                        const option3 = document.createElement('option');
+                        option3.value = year;
+                        option3.textContent = year;
+                        dayYearSelect.appendChild(option3);
+                    }
                 }
-                
                 // Sélectionner l'année courante par défaut
                 const currentYear = new Date().getFullYear();
                 if (currentYear >= minYear && currentYear <= maxYear) {
                     if (yearSelect) yearSelect.value = currentYear;
                     if (monthYear) monthYear.value = currentYear;
+                    if (dayYearSelect) dayYearSelect.value = currentYear;
                 }
             }
-            
             // Lancer automatiquement l'analyse de la dernière semaine
             const today = new Date(maxDate);
             const lastWeek = new Date(today);
             lastWeek.setDate(today.getDate() - 7);
-            
             // Mettre à jour les champs de date
             document.getElementById('startDate').value = lastWeek.toISOString().split('T')[0];
             document.getElementById('endDate').value = today.toISOString().split('T')[0];
-            
             // Lancer l'analyse automatiquement
-            setTimeout(() => analyzeBtn.click(), 100);
+            //setTimeout(() => analyzeBtn.click(), 100);
         }
     });
 
@@ -95,7 +95,6 @@ let lastFilterType = null;
 analyzeBtn.addEventListener('click', () => {
     const type = filterType.value;
     let filters = { filter_type: type };
-    
     switch(type) {
         case 'range':
             filters.start_date = document.getElementById('startDate').value;
@@ -108,17 +107,13 @@ analyzeBtn.addEventListener('click', () => {
             // Plus de sélection d'année, seulement le mois (filtre supprimé)
             break;
         case 'day':
-            const dayValue = document.getElementById('daySelect').value;
-            const dayDate = new Date(dayValue);
-            filters.year = dayDate.getFullYear();
-            filters.month = dayDate.getMonth() + 1;
-            filters.day = dayDate.getDate();
+            // Comparaison des jours d'un mois entre années
+            const dayMonth = document.getElementById('dayMonthSelect').value;
+            filters.month = parseInt(dayMonth, 10);
             break;
     }
-    
     analyzeBtn.disabled = true;
     analyzeBtn.innerHTML = '<div class="spinner" style="width: 20px; height: 20px; display: inline-block; margin-right: 10px;"></div>Analyse en cours...';
-    
     fetch('/api/data', {
         method: 'POST',
         headers: {
@@ -137,7 +132,6 @@ analyzeBtn.addEventListener('click', () => {
         } else {
             alert('❌ ' + data.error);
         }
-        
         analyzeBtn.disabled = false;
         analyzeBtn.innerHTML = '🔍 Analyser';
     })
@@ -266,33 +260,114 @@ function displayResults(data, filterType) {
                 fontWeight: 'bold'
             }
         };
+
     } else if (filterType === 'range' && data.stats.data_points > 50) {
         // Pour plages longues : affichage multi-niveaux
         xAxisConfig = {
-            type: 'time',
+            type: 'category',
+            data: data.chart_data.labels,
             name: xAxisLabel,
             nameLocation: 'middle',
-            nameGap: 40,
+            nameGap: 50,
             axisLabel: {
-                formatter: function(value) {
+                interval: 0,
+                formatter: function(value, idx) {
                     const date = new Date(value);
                     const hour = date.getHours();
+                    const minutes = date.getMinutes();
                     const day = date.getDate();
-                    const month = date.getMonth() + 1;
-                    
-                    if (hour === 0 || hour === 12) {
-                        return `{hour|${hour}h}\n{day|${day}}\n{month|${month.toString().padStart(2, '0')}}`;
+                    const labels = data.chart_data.labels;
+                    const isFirst = idx === 0;
+                    let isDayChange = false;
+                    if (idx > 0) {
+                        const prevDate = new Date(labels[idx - 1]);
+                        isDayChange = prevDate.getDate() !== day && hour === 0 && minutes === 0;
+                    }
+                    let hourLabel = '';
+                    if (labels.length <= 72) {
+                        hourLabel = `{hour|${hour}}`;
+                    } else {
+                        if (hour % 6 === 0 && minutes === 0) {
+                            hourLabel = `{hour|${hour}}`;
+                        }
+                    }
+                    let dayLabel = '';
+                    if (labels.length > 24) {
+                        if (isDayChange || (isFirst && hour === 0 && minutes === 0)) {
+                            dayLabel = `{separator|│} {day|${day}}`;
+                        }
+                    }
+                    if (hourLabel && dayLabel) {
+                        return `${hourLabel}\n${dayLabel}`;
+                    } else if (hourLabel) {
+                        return hourLabel;
                     }
                     return '';
                 },
                 rich: {
-                    hour: { fontSize: 10, color: '#333' },
-                    day: { fontSize: 9, color: '#666', padding: [2, 0, 0, 0] },
-                    month: { fontSize: 8, color: '#999', padding: [2, 0, 0, 0] }
+                    hour: { fontSize: 10, color: '#666', fontWeight: 'normal' },
+                    day: { fontSize: 11, color: '#333', fontWeight: 'bold', padding: [4, 0, 0, 0] },
+                    separator: { fontSize: 12, color: '#999', fontWeight: 'normal', padding: [0, 0, 0, 2] }
                 },
-                interval: 0
+                rotate: 0
+            },
+            splitLine: {
+                show: true,
+                lineStyle: { color: '#e0e0e0', type: 'solid' }
             }
         };
+
+        // Ajout d'un markLine pour afficher mois/année centré
+        const markLineData = [];
+        const labels = data.chart_data.labels;
+        let currentMonth = null;
+        let currentYear = null;
+        let monthStart = 0;
+        const monthNames = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 'juil', 'août', 'sep', 'oct', 'nov', 'déc'];
+        labels.forEach((label, idx) => {
+            const date = new Date(label);
+            const month = date.getMonth();
+            const year = date.getFullYear();
+            if (currentMonth !== null && (month !== currentMonth || year !== currentYear || idx === labels.length - 1)) {
+                const monthEnd = idx === labels.length - 1 ? idx : idx - 1;
+                const midPoint = Math.floor((monthStart + monthEnd) / 2);
+                markLineData.push({
+                    xAxis: midPoint,
+                    label: {
+                        formatter: `${monthNames[currentMonth]} ${currentYear}`,
+                        position: 'insideEndBottom',
+                        fontSize: 10,
+                        color: '#666',
+                        backgroundColor: 'rgba(255, 255, 255, 0.9)',
+                        padding: [2, 4],
+                        borderRadius: 2,
+                        offset: [0, 10]
+                    },
+                    lineStyle: { opacity: 0 }
+                });
+                monthStart = idx;
+            }
+            currentMonth = month;
+            currentYear = year;
+        });
+        // Ajout du markLine à la série principale
+        // On patch la première série si elle existe
+        const oldCreateSeries = createSeries;
+        createSeries = function(mode) {
+            const seriesArr = oldCreateSeries(mode);
+            if (seriesArr && seriesArr.length > 0) {
+                if (!seriesArr[0].markLine) {
+                    seriesArr[0].markLine = {
+                        symbol: 'none',
+                        data: markLineData,
+                        animation: false
+                    };
+                }
+            }
+            return seriesArr;
+        };
+
+
     } else {
         // Pour plages courtes : conserver l'ordre chronologique avec libellés datetime
         xAxisConfig = {
@@ -394,78 +469,32 @@ function displayResults(data, filterType) {
     const chartDom = document.getElementById('chart');
     window.myChart = echarts.init(chartDom);
 
-    function hexToRgb(hex) {
-        const clean = hex.replace('#', '');
-        const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
-        const num = parseInt(full, 16);
-        return {
-            r: (num >> 16) & 255,
-            g: (num >> 8) & 255,
-            b: num & 255
-        };
-    }
-
-    function rgbToHex(r, g, b) {
-        const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
-        return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-    }
-
-    function lerp(a, b, t) {
-        return a + (b - a) * t;
-    }
-
-    function interpolateColor(fromHex, toHex, t) {
-        const a = hexToRgb(fromHex);
-        const b = hexToRgb(toHex);
-        return rgbToHex(lerp(a.r, b.r, t), lerp(a.g, b.g, t), lerp(a.b, b.b, t));
-    }
-
-
-    function getYearColor(yearStr, selectedYear, mode) {
-        // Palettes étendues
-        const palettes = {
-            blues: [
-                '#154273', // plus foncé
-                '#20639b',
-                '#2980b9',
-                '#3498db',
-                '#5dade2', // plus clair
-            ],
-            greens: [
-                'rgba(0, 100, 0, 0.85)',
-                'rgba(39, 174, 96, 0.85)',
-                'rgba(46, 204, 113, 0.85)',
-                'rgba(88, 214, 141, 0.85)',
-                'rgba(163, 228, 215, 0.85)'
-            ],
-            oranges: [
-                'rgba(230, 126, 34, 0.85)',
-                'rgba(243, 156, 18, 0.85)',
-                'rgba(241, 196, 15, 0.85)'
-            ],
-            greys: ['#bdc3c7', '#d5dbdb', '#ecf0f1']
-        };
-
-        const year = parseInt(yearStr);
-        const age = selectedYear - year;
-        if (!Number.isFinite(age) || age < 0) {
-            return mode === 'cost' ? palettes.greens[0] : palettes.blues[0];
-        }
-
-        if (mode === 'cost') {
-            // 5 verts pour le mode coût
-            if (age <= 4) return palettes.greens[age];
-            // puis gris
-            const greyIndex = Math.min(age - 5, palettes.greys.length - 1);
-            return palettes.greys[greyIndex];
-        } else {
-            // 5 bleus pour le mode kWh
-            if (age <= 4) return palettes.blues[age];
-            // puis oranges, puis gris
-            if (age <= 7) return palettes.oranges[age - 5];
-            const greyIndex = Math.min(age - 8, palettes.greys.length - 1);
-            return palettes.greys[greyIndex];
-        }
+    // Palette de couleurs unique pour toutes les séries (années, mois, jours)
+    function getSeriesColor(index, mode) {
+        const bluesPalette = [
+            '#154273',
+            '#20639b',
+            '#2980b9',
+            '#3498db',
+            '#5dade2',
+            '#85c1e9',
+            '#aed6f1',
+            '#d6eaf8'
+        ];
+        
+        const greensPalette = [
+            'rgba(0, 100, 0, 0.85)',
+            'rgba(39, 174, 96, 0.85)',
+            'rgba(46, 204, 113, 0.85)',
+            'rgba(88, 214, 141, 0.85)',
+            'rgba(130, 224, 170, 0.85)',
+            'rgba(163, 228, 215, 0.85)',
+            'rgba(178, 236, 226, 0.85)',
+            'rgba(199, 244, 239, 0.85)'
+        ];
+        
+        const palette = mode === 'cost' ? greensPalette : bluesPalette;
+        return palette[index % palette.length];
     }
 
     // Déterminer si on affiche les prix au-dessus (uniquement si < 30 barres visibles et pas une comparaison)
@@ -474,29 +503,26 @@ function displayResults(data, filterType) {
     // Fonction pour créer les séries selon le mode d'affichage
     function createSeries(mode) {
         if (isComparison) {
-            // Comparaison multi-années (mensuelle)
-            return data.chart_data.series.map(s => {
-                const selectedYear = parseInt(data.chart_data.selected_year);
+            // Comparaison multi-années/mois/jours
+            return data.chart_data.series.map((s, idx) => {
                 return {
                     name: s.year,
                     type: 'bar',
                     data: mode === 'cost' ? s.costs : s.values,
                     itemStyle: {
-                        color: getYearColor(s.year, selectedYear, mode)
+                        color: getSeriesColor(idx, mode)
                     },
                     barMaxWidth: 30
                 };
             });
         } else if (isYearTotals) {
-            // Graphique annuel : une barre par année avec dégradé de couleurs
-            const currentYear = new Date().getFullYear();
+            // Graphique annuel : une barre par année avec palette de couleurs
             return [{
                 type: 'bar',
                 data: mode === 'cost' ? data.chart_data.costs : data.chart_data.values,
                 itemStyle: {
                     color: function(params) {
-                        const year = parseInt(data.chart_data.labels[params.dataIndex]);
-                        return getYearColor(year, currentYear, mode);
+                        return getSeriesColor(params.dataIndex, mode);
                     }
                 },
                 label: {
