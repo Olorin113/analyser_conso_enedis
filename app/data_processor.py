@@ -12,8 +12,12 @@ class ElectricityDataProcessor:
         """Met à jour la configuration avec les contrats"""
         if 'contracts' in config:
             self.contracts = config['contracts']
-            # Tri des contrats par date de début
-            self.contracts.sort(key=lambda x: datetime.strptime(x['start_date'], '%Y-%m-%d'))
+            # Tri des contrats par date de début (avec gestion des erreurs)
+            try:
+                self.contracts.sort(key=lambda x: datetime.strptime(x.get('start_date', '1970-01-01'), '%Y-%m-%d'))
+            except (ValueError, TypeError) as e:
+                print(f"Erreur lors du tri des contrats: {e}")
+                # En cas d'erreur, on garde l'ordre d'origine
     
     def get_contract_for_date(self, dt):
         """Trouve le contrat applicable pour une date donnée"""

@@ -292,7 +292,7 @@ class Database:
                 c.get('price_hp'),
                 c.get('price_hc'), 
                 c.get('subscription_price'),
-                json.dumps(sorted(c.get('hc_periods', [])))  # sorted pour comparer indépendamment de l'ordre
+                json.dumps(sorted(c.get('hc_periods', []), key=lambda p: (p.get('start', ''), p.get('end', ''))))  # Trier par start puis end
             )
         
         # Mapper par période (start_date, end_date) pour comparer

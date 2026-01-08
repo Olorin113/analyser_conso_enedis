@@ -19,10 +19,10 @@ class LinkyAPI:
     
     TOKENS_FILE = "/tmp/linky_tokens.json"
     
-    # Rate limiting: 1 appel max toutes les 5 secondes
-    _last_call_time = 0
+    # Rate limiting: 5 appels max par seconde (fenêtre glissante)
     _rate_limit_lock = threading.Lock()
-    RATE_LIMIT_SECONDS = 5
+    _call_timestamps = []  # Liste des timestamps des derniers appels
+    MAX_CALLS_PER_SECOND = 5
     
     def __init__(self, token=None, prm=None):
         """
@@ -37,17 +37,31 @@ class LinkyAPI:
     
     @classmethod
     def _wait_for_rate_limit(cls):
-        """Attendre si nécessaire pour respecter le rate limit (5s entre chaque appel)"""
+        """
+        Attendre si nécessaire pour respecter le rate limit (5 appels/seconde max)
+        Utilise un système de fenêtre glissante pour permettre la parallélisation
+        """
         with cls._rate_limit_lock:
             now = time.time()
-            time_since_last = now - cls._last_call_time
             
-            if time_since_last < cls.RATE_LIMIT_SECONDS:
-                wait_time = cls.RATE_LIMIT_SECONDS - time_since_last
-                print(f"[Rate limit] Attente de {wait_time:.1f}s...")
-                time.sleep(wait_time)
+            # Nettoyer les appels de plus d'1 seconde
+            cls._call_timestamps = [ts for ts in cls._call_timestamps if now - ts < 1.0]
             
-            cls._last_call_time = time.time()
+            # Si on a déjà 5 appels dans la dernière seconde, attendre
+            if len(cls._call_timestamps) >= cls.MAX_CALLS_PER_SECOND:
+                # Calculer combien de temps attendre
+                oldest_in_window = cls._call_timestamps[0]
+                wait_time = 1.0 - (now - oldest_in_window)
+                
+                if wait_time > 0:
+                    print(f"[Rate limit] {cls.MAX_CALLS_PER_SECOND} appels/s atteints, attente {wait_time:.2f}s...")
+                    time.sleep(wait_time)
+                    now = time.time()
+                    # Re-nettoyer après le sleep
+                    cls._call_timestamps = [ts for ts in cls._call_timestamps if now - ts < 1.0]
+            
+            # Enregistrer cet appel
+            cls._call_timestamps.append(now)
     
     @classmethod
     def save_tokens(cls, prm, token):

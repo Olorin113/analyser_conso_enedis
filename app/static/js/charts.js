@@ -558,7 +558,10 @@ window.addEventListener('DOMContentLoaded', async () => {
         const data = await response.json();
         
         if (data.success && data.contracts && data.contracts.length > 0) {
-            // Regrouper les contrats par fournisseur
+            // Afficher les contrats enregistrés dans une section spoiler
+            displaySavedContracts(data.contracts);
+            
+            // Regrouper les contrats par fournisseur pour la zone éditable
             const groupedByProvider = {};
             data.contracts.forEach(contract => {
                 if (!groupedByProvider[contract.provider]) {
@@ -572,7 +575,7 @@ window.addEventListener('DOMContentLoaded', async () => {
                 groupedByProvider[contract.provider].push(tariff);
             });
             
-            // Créer un contrat par fournisseur
+            // Créer un contrat par fournisseur dans la zone éditable
             Object.entries(groupedByProvider).forEach(([provider, tariffs]) => {
                 const contractData = {
                     provider: provider,
@@ -593,6 +596,109 @@ window.addEventListener('DOMContentLoaded', async () => {
     
     checkLinkyStatus();
 });
+
+// Afficher les contrats enregistrés dans une section spoiler
+function displaySavedContracts(contracts) {
+    const existingSection = document.getElementById('existingContractsSection');
+    const existingList = document.getElementById('existingContractsList');
+    const existingCount = document.getElementById('existingContractsCount');
+    
+    if (!existingSection || !existingList) return;
+    
+    existingSection.classList.remove('hidden');
+    
+    // Regrouper par fournisseur
+    const groupedByProvider = {};
+    contracts.forEach(contract => {
+        if (!groupedByProvider[contract.provider]) {
+            groupedByProvider[contract.provider] = [];
+        }
+        groupedByProvider[contract.provider].push(contract);
+    });
+    
+    existingCount.textContent = `(${Object.keys(groupedByProvider).length} contrat(s), ${contracts.length} tarif(s))`;
+    
+    // Construire l'affichage en accordion
+    let html = '';
+    let accordionId = 0;
+    
+    Object.entries(groupedByProvider).forEach(([provider, tariffs]) => {
+        html += `
+            <div class="saved-contract-accordion" style="margin-bottom: 15px; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.1);">
+                <div class="saved-contract-header" onclick="toggleSavedContract(${accordionId})" style="background: linear-gradient(135deg, #3498db 0%, #2980b9 100%); color: white; padding: 15px; cursor: pointer; display: flex; align-items: center; gap: 10px;">
+                    <span class="saved-collapse-arrow" id="savedArrow${accordionId}" style="transition: transform 0.3s;">▶</span>
+                    <strong style="flex: 1;">${provider}</strong>
+                    <small style="opacity: 0.9;">${tariffs.length} période(s) tarifaire(s)</small>
+                </div>
+                <div class="saved-contract-content" id="savedContent${accordionId}" style="display: none; padding: 15px; background: #f8f9fa;">
+        `;
+        
+        // Trier les tarifs par date
+        tariffs.sort((a, b) => new Date(a.start_date) - new Date(b.start_date));
+        
+        tariffs.forEach((tariff, idx) => {
+            const hcInfo = tariff.has_hphc ? 
+                `<strong>HP/HC:</strong> ${tariff.price_hp}€/kWh (HP) • ${tariff.price_hc}€/kWh (HC)` :
+                `<strong>Prix:</strong> ${tariff.price_normal}€/kWh`;
+            
+            const hcPeriods = tariff.has_hphc && tariff.hc_periods && tariff.hc_periods.length > 0 ?
+                `<br><small>Périodes HC: ${tariff.hc_periods.map(p => `${p.start}-${p.end}`).join(', ')}</small>` : '';
+            
+            html += `
+                <div style="background: white; padding: 12px; margin-bottom: 10px; border-left: 4px solid #3498db; border-radius: 4px;">
+                    <div style="font-weight: 600; color: #2c3e50; margin-bottom: 8px;">
+                        📅 Tarif - ${tariff.start_date} / ${tariff.end_date}
+                    </div>
+                    <div style="font-size: 14px; color: #555;">
+                        ${hcInfo}<br>
+                        <strong>Abonnement:</strong> ${(tariff.subscription_price * 12).toFixed(2)}€/an (${tariff.subscription_price.toFixed(2)}€/mois)
+                        ${hcPeriods}
+                    </div>
+                </div>
+            `;
+        });
+        
+        html += `
+                </div>
+            </div>
+        `;
+        accordionId++;
+    });
+    
+    existingList.innerHTML = html;
+    
+    // Gestionnaire pour le collapse/expand principal
+    const header = document.getElementById('existingContractsHeader');
+    const content = document.getElementById('existingContractsContent');
+    const arrow = header?.querySelector('.collapse-arrow');
+    
+    if (header && content && arrow) {
+        header.addEventListener('click', () => {
+            const isOpen = content.style.maxHeight && content.style.maxHeight !== '0px';
+            if (isOpen) {
+                content.style.maxHeight = '0';
+                arrow.style.transform = 'rotate(0deg)';
+            } else {
+                content.style.maxHeight = content.scrollHeight + 'px';
+                arrow.style.transform = 'rotate(90deg)';
+            }
+        });
+    }
+}
+
+// Toggle accordion des contrats enregistrés
+function toggleSavedContract(id) {
+    const content = document.getElementById(`savedContent${id}`);
+    const arrow = document.getElementById(`savedArrow${id}`);
+    
+    if (content.style.display === 'none') {
+        content.style.display = 'block';
+        arrow.style.transform = 'rotate(90deg)';
+    } else {
+        content.style.display = 'none';
+        arrow.style.transform = 'rotate(0deg)';
+    }
+}
 
 // ============== GESTION LINKY API ==============
 const linkyStatusText = document.getElementById('linkyStatusText');
