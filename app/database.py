@@ -493,6 +493,12 @@ class Database:
     
     def recalculate_all_tarifs(self):
         """Recalculer tous les tarifs depuis les measurements (lors changement contrats)"""
+        # Charger les contrats AVANT d'ouvrir la connexion pour éviter le lock
+        contracts = self.load_contracts()
+        if not contracts:
+            yield (0, 0)
+            return
+        
         conn = self.get_connection()
         cursor = conn.cursor()
         
@@ -500,13 +506,6 @@ class Database:
         cursor.execute('DELETE FROM tarif_heures')
         cursor.execute('DELETE FROM tarif_jour')
         cursor.execute('DELETE FROM tarif_mois')
-        
-        # Charger les contrats
-        contracts = self.load_contracts()
-        if not contracts:
-            conn.commit()
-            conn.close()
-            return 0
         
         # Récupérer toutes les mesures
         cursor.execute('SELECT datetime, consumption_kwh FROM measurements ORDER BY datetime')
