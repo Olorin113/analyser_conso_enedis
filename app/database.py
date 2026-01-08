@@ -312,10 +312,6 @@ class Database:
                 changed_periods.append(period)
         
         return changed_periods
-            ))
-        
-        conn.commit()
-        conn.close()
     
     def load_contracts(self):
         """Charger les contrats depuis la base"""
