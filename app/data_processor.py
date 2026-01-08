@@ -76,6 +76,10 @@ class ElectricityDataProcessor:
         df = df.sort_values('datetime')
         df = df.dropna(subset=['consumption_kwh'])
         
+        # NOTE : On garde TOUTES les mesures Enedis (00, 15, 30, 45) dans la table measurements
+        # Le filtre pour ne compter que les demi-heures (00, 30) est appliqué lors des calculs de tarifs
+        # dans database.py (ligne 139 et ligne 589-591)
+        
         self.df = df
         return df
     
@@ -136,6 +140,7 @@ class ElectricityDataProcessor:
         days = (df['datetime'].max() - df['datetime'].min()).days + 1
         
         # Coût mensuel estimé (avec abonnement moyen pondéré)
+        # Note: subscription_price dans la BDD est stocké comme mensuel (converti depuis annuel dans le frontend)
         monthly_subscription = 0
         for contract in self.contracts:
             start = datetime.strptime(contract['start_date'], '%Y-%m-%d')

@@ -445,3 +445,171 @@ header p {
     font-weight: 500;
     text-align: center;
 }
+
+/* ========== NOUVEAU SYSTÈME D'ACCORDION POUR CONTRATS ========== */
+.contract-accordion {
+    background: white;
+    border-radius: var(--border-radius);
+    margin-bottom: 20px;
+    box-shadow: var(--box-shadow);
+    overflow: hidden;
+}
+
+.contract-header {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    padding: 20px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    transition: background 0.3s;
+}
+
+.contract-header:hover {
+    background: linear-gradient(135deg, #5a6fd8 0%, #6a4391 100%);
+}
+
+.collapse-arrow {
+    font-size: 18px;
+    transition: transform 0.3s;
+    display: inline-block;
+}
+
+.contract-title {
+    flex: 1;
+    font-size: 18px;
+}
+
+.remove-contract-btn {
+    background: rgba(231, 76, 60, 0.9);
+    color: white;
+    border: none;
+    padding: 8px 16px;
+    border-radius: var(--border-radius);
+    cursor: pointer;
+    font-size: 14px;
+    transition: background 0.2s;
+}
+
+.remove-contract-btn:hover {
+    background: #c0392b;
+}
+
+.contract-content {
+    padding: 25px;
+}
+
+.contract-provider-name {
+    font-weight: bold;
+}
+
+.tariffs-section {
+    margin-top: 25px;
+}
+
+.tariffs-section h4 {
+    color: var(--dark-color);
+    margin-bottom: 15px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid var(--light-color);
+}
+
+.tariffs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    margin-bottom: 15px;
+}
+
+.tariff-item {
+    background: #f8f9fa;
+    padding: 20px;
+    border-radius: var(--border-radius);
+    border-left: 4px solid var(--primary-color);
+}
+
+.tariff-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+    padding-bottom: 10px;
+    border-bottom: 2px dashed #dee2e6;
+}
+
+.tariff-subtitle {
+    color: var(--dark-color);
+    font-size: 16px;
+}
+
+.remove-tariff-btn {
+    background: var(--danger-color);
+    color: white;
+    border: none;
+    padding: 6px 12px;
+    border-radius: var(--border-radius);
+    cursor: pointer;
+    font-size: 13px;
+    transition: background 0.2s;
+}
+
+.remove-tariff-btn:hover {
+    background: #c0392b;
+}
+
+/* ========== DATE RANGE PICKER (style SNCF) ========== */
+.date-range-picker {
+    margin-bottom: 20px;
+}
+
+.date-range-container {
+    background: white;
+    padding: 15px;
+    border-radius: var(--border-radius);
+    border: 2px solid var(--primary-color);
+}
+
+.date-range-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.date-input-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.date-input-group label {
+    font-weight: 600;
+    color: var(--dark-color);
+    min-width: 150px;
+}
+
+.date-input-group input[type="date"] {
+    flex: 1;
+    min-width: 150px;
+    padding: 10px;
+    border: 1px solid #ddd;
+    border-radius: var(--border-radius);
+    font-size: 14px;
+}
+
+.date-separator {
+    font-size: 20px;
+    color: var(--primary-color);
+    font-weight: bold;
+}
+
+/* ========== TARIFF PRICING ========== */
+.tariff-pricing {
+    margin-top: 15px;
+}
+
+.tariff-subscription {
+    width: 100%;
+    max-width: 250px;
+}
