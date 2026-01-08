@@ -4,16 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Analyseur de Consommation Électrique</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=12">
 </head>
 <body>
     <div class="container">
         <header>
             <h1>⚡ Configuration</h1>
-            <p>Configurez vos données et vos contrats</p>
             <div style="margin-top: 15px;">
                 <a href="/analysis" class="btn btn-secondary">📊 Analyses</a>
-                <a href="/" class="btn btn-secondary">📈 Dashboard Simple</a>
             </div>
         </header>
 
@@ -141,18 +140,10 @@
                 <button class="btn btn-primary" id="saveConfig" style="margin-top: 10px;">
                     💾 Enregistrer la configuration
                 </button>
-            </section>
-
-            <!-- Section 3: Analyse -->
-            <section class="card">
-                <h2>📊 3. Analyser les données</h2>
-                <button class="btn btn-success" id="analyzeBtn" disabled>
-                    🚀 Lancer l'analyse
-                </button>
-            </section>
+            </section>            
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/charts.js') }}?v=12"></script>
 </body>
 </html>

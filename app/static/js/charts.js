@@ -25,34 +25,38 @@ function showError(message) {
 }
 
 // Click sur la zone d'upload
-uploadZone.addEventListener('click', () => fileInput.click());
+if (uploadZone) {
+    uploadZone.addEventListener('click', () => fileInput.click());
 
-// Drag and drop
-uploadZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    uploadZone.classList.add('dragover');
-});
+    // Drag and drop
+    uploadZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        uploadZone.classList.add('dragover');
+    });
 
-uploadZone.addEventListener('dragleave', () => {
-    uploadZone.classList.remove('dragover');
-});
+    uploadZone.addEventListener('dragleave', () => {
+        uploadZone.classList.remove('dragover');
+    });
 
-uploadZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    uploadZone.classList.remove('dragover');
-    
-    const files = e.dataTransfer.files;
-    if (files.length > 0) {
-        handleFile(files[0]);
-    }
-});
+    uploadZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        uploadZone.classList.remove('dragover');
+        
+        const files = e.dataTransfer.files;
+        if (files.length > 0) {
+            handleFile(files[0]);
+        }
+    });
+}
 
 // Sélection de fichier
-fileInput.addEventListener('change', (e) => {
-    if (e.target.files.length > 0) {
-        handleFile(e.target.files[0]);
-    }
-});
+if (fileInput) {
+    fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length > 0) {
+            handleFile(e.target.files[0]);
+        }
+    });
+}
 
 // Gestion du fichier
 function handleFile(file) {
@@ -335,140 +339,156 @@ function removeContract(id) {
 }
 
 // Ajouter un nouveau contrat
-addContractBtn.addEventListener('click', () => {
-    const contractElement = createContractElement(contractCounter);
-    contractsList.appendChild(contractElement);
-    
-    // Ouvrir automatiquement le nouveau contrat
-    toggleContract(contractCounter);
-    
-    contractCounter++;
-});
+if (addContractBtn) {
+    addContractBtn.addEventListener('click', () => {
+        const contractElement = createContractElement(contractCounter);
+        contractsList.appendChild(contractElement);
+        // Ouvrir automatiquement le nouveau contrat
+        toggleContract(contractCounter);
+        contractCounter++;
+    });
+}
 
 // Sauvegarder la configuration - CONVERSION VERS L'ANCIEN FORMAT
-saveConfigBtn.addEventListener('click', () => {
-    // Effacer les erreurs précédentes
-    document.querySelectorAll('.contract-accordion, .tariff-item').forEach(el => el.classList.remove('error'));
-    const existingError = document.querySelector('.error-message');
-    if (existingError) existingError.remove();
-    
-    const contractElements = document.querySelectorAll('.contract-accordion');
-    const flattenedContracts = []; // Format backend: liste de périodes avec provider
-    
-    contractElements.forEach((contractEl, contractIdx) => {
-        const provider = contractEl.querySelector('.contract-provider-input').value.trim();
-        if (!provider) {
-            contractEl.classList.add('error');
-            showError(`❌ Contrat ${contractIdx + 1}: Le nom du fournisseur est obligatoire`);
-            return;
-        }
+if (saveConfigBtn) {
+    saveConfigBtn.addEventListener('click', () => {
+        // Effacer les erreurs précédentes
+        document.querySelectorAll('.contract-accordion, .tariff-item').forEach(el => el.classList.remove('error'));
+        const existingError = document.querySelector('.error-message');
+        if (existingError) existingError.remove();
         
-        const tariffElements = contractEl.querySelectorAll('.tariff-item');
+        const contractElements = document.querySelectorAll('.contract-accordion');
+        const flattenedContracts = []; // Format backend: liste de périodes avec provider
+        let hasError = false;
         
-        if (tariffElements.length === 0) {
-            contractEl.classList.add('error');
-            showError(`❌ Contrat ${contractIdx + 1} (${provider}): Aucune période tarifaire définie`);
-            return;
-        }
-        
-        tariffElements.forEach((tariffEl, tariffIdx) => {
-            const hasHPHC = tariffEl.querySelector('.tariff-hphc').checked;
+        contractElements.forEach((contractEl, contractIdx) => {
+            if (hasError) return;
             
-            const tariff = {
-                provider: provider,
-                start_date: tariffEl.querySelector('.tariff-start-date').value,
-                end_date: tariffEl.querySelector('.tariff-end-date').value,
-                has_hphc: hasHPHC,
-                price_normal: parseFloat(tariffEl.querySelector('.tariff-price-normal').value),
-                price_hp: parseFloat(tariffEl.querySelector('.tariff-price-hp').value),
-                price_hc: parseFloat(tariffEl.querySelector('.tariff-price-hc').value),
-                subscription_price: parseFloat(tariffEl.querySelector('.tariff-subscription').value) / 12, // Converti annuel → mensuel pour backend
-                hc_periods: [],
-                element: tariffEl
-            };
-            
-            if (hasHPHC) {
-                const hcPeriodElements = tariffEl.querySelectorAll('.hc-period-item');
-                hcPeriodElements.forEach(periodEl => {
-                    tariff.hc_periods.push({
-                        start: periodEl.querySelector('.hc-start').value,
-                        end: periodEl.querySelector('.hc-end').value
-                    });
-                });
+            const provider = contractEl.querySelector('.contract-provider-input').value.trim();
+            if (!provider) {
+                contractEl.classList.add('error');
+                showError(`❌ Contrat ${contractIdx + 1}: Le nom du fournisseur est obligatoire`);
+                hasError = true;
+                return;
             }
             
-            flattenedContracts.push(tariff);
-        });
-    });
-    
-    if (flattenedContracts.length === 0) {
-        showError('⚠️ Veuillez ajouter au moins une période tarifaire');
-        return;
-    }
-    
-    // Validation des dates
-    for (let i = 0; i < flattenedContracts.length; i++) {
-        const contract = flattenedContracts[i];
-        
-        if (!contract.start_date || !contract.end_date) {
-            contract.element.classList.add('error');
-            showError(`❌ ${contract.provider} - Tarif ${i + 1}: Les dates sont obligatoires`);
-            contract.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            return;
-        }
-        
-        if (contract.start_date >= contract.end_date) {
-            contract.element.classList.add('error');
-            showError(`❌ ${contract.provider} - Tarif ${i + 1}: La date de début (${contract.start_date}) doit être avant la date de fin (${contract.end_date})`);
-            contract.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            return;
-        }
-        
-        // Vérifier les chevauchements
-        for (let j = i + 1; j < flattenedContracts.length; j++) {
-            const other = flattenedContracts[j];
+            const tariffElements = contractEl.querySelectorAll('.tariff-item');
             
-            if (contract.start_date <= other.end_date && other.start_date <= contract.end_date) {
+            if (tariffElements.length === 0) {
+                contractEl.classList.add('error');
+                showError(`❌ Contrat ${contractIdx + 1} (${provider}): Aucune période tarifaire définie`);
+                hasError = true;
+                return;
+            }
+            
+            tariffElements.forEach((tariffEl, tariffIdx) => {
+                const hasHPHC = tariffEl.querySelector('.tariff-hphc').checked;
+                
+                const tariff = {
+                    provider: provider,
+                    start_date: tariffEl.querySelector('.tariff-start-date').value,
+                    end_date: tariffEl.querySelector('.tariff-end-date').value,
+                    has_hphc: hasHPHC,
+                    price_normal: parseFloat(tariffEl.querySelector('.tariff-price-normal').value),
+                    price_hp: parseFloat(tariffEl.querySelector('.tariff-price-hp').value),
+                    price_hc: parseFloat(tariffEl.querySelector('.tariff-price-hc').value),
+                    subscription_price: parseFloat(tariffEl.querySelector('.tariff-subscription').value) / 12,
+                    hc_periods: [],
+                    element: tariffEl
+                };
+                
+                if (hasHPHC) {
+                    const hcPeriodElements = tariffEl.querySelectorAll('.hc-period-item');
+                    hcPeriodElements.forEach(periodEl => {
+                        tariff.hc_periods.push({
+                            start: periodEl.querySelector('.hc-start').value,
+                            end: periodEl.querySelector('.hc-end').value
+                        });
+                    });
+                }
+                
+                flattenedContracts.push(tariff);
+            });
+        });
+        
+        if (hasError) return;
+        
+        if (flattenedContracts.length === 0) {
+            showError('⚠️ Veuillez ajouter au moins une période tarifaire');
+            return;
+        }
+        
+        // Validation des dates
+        for (let i = 0; i < flattenedContracts.length; i++) {
+            const contract = flattenedContracts[i];
+            
+            if (!contract.start_date || !contract.end_date) {
                 contract.element.classList.add('error');
-                other.element.classList.add('error');
-                showError(
-                    `❌ Conflit de dates entre:<br>` +
-                    `<strong>${contract.provider}</strong>: ${contract.start_date} → ${contract.end_date}<br>` +
-                    `<strong>${other.provider}</strong>: ${other.start_date} → ${other.end_date}<br>` +
-                    `<small>Les périodes ne doivent pas se chevaucher.</small>`
-                );
+                showError(`❌ ${contract.provider} - Tarif ${i + 1}: Les dates sont obligatoires`);
                 contract.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 return;
             }
-        }
-    }
-    
-    // Nettoyer les références aux éléments DOM
-    flattenedContracts.forEach(c => delete c.element);
-    
-    fetch('/configure', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contracts: flattenedContracts })
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            alert('✅ Configuration enregistrée!');
-            if (data.recalculate) {
-                showRecalculateProgress();
+            
+            if (contract.start_date >= contract.end_date) {
+                contract.element.classList.add('error');
+                showError(`❌ ${contract.provider} - Tarif ${i + 1}: La date de début (${contract.start_date}) doit être avant la date de fin (${contract.end_date})`);
+                contract.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
             }
-        } else {
-            alert('❌ Erreur: ' + data.error);
+            
+            // Vérifier les chevauchements
+            for (let j = i + 1; j < flattenedContracts.length; j++) {
+                const other = flattenedContracts[j];
+                
+                if (contract.start_date <= other.end_date && other.start_date <= contract.end_date) {
+                    contract.element.classList.add('error');
+                    other.element.classList.add('error');
+                    showError(
+                        `❌ Conflit de dates entre:<br>` +
+                        `<strong>${contract.provider}</strong>: ${contract.start_date} → ${contract.end_date}<br>` +
+                        `<strong>${other.provider}</strong>: ${other.start_date} → ${other.end_date}<br>` +
+                        `<small>Les périodes ne doivent pas se chevaucher.</small>`
+                    );
+                    contract.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    return;
+                }
+            }
         }
-    })
-    .catch(error => {
-        alert('❌ Erreur: ' + error.message);
+        
+        // Nettoyer les références aux éléments DOM
+        flattenedContracts.forEach(c => delete c.element);
+        
+        console.log('Envoi de la configuration avec', flattenedContracts.length, 'contrats');
+        
+        fetch('/configure', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contracts: flattenedContracts })
+        })
+        .then(response => response.json())
+        .then(data => {
+            console.log('Réponse reçue:', data);
+            if (data.success) {
+                alert('✅ Configuration enregistrée!');
+                console.log('recalculate?', data.recalculate);
+                if (data.recalculate) {
+                    console.log('Lancement du recalcul...');
+                    showRecalculateProgress();
+                }
+            } else {
+                alert('❌ Erreur: ' + data.error);
+            }
+        })
+        .catch(error => {
+            console.error('Erreur:', error);
+            alert('❌ Erreur: ' + error.message);
+        });
     });
-});
+}
 
 // Fonction pour afficher la progression du recalcul
 function showRecalculateProgress() {
+    console.log('showRecalculateProgress() appelée');
     const progressDiv = document.createElement('div');
     progressDiv.id = 'recalculateProgressModal';
     progressDiv.style.cssText = `
@@ -485,26 +505,32 @@ function showRecalculateProgress() {
         <small style="color: #666;">Cette opération peut prendre quelques secondes...</small>
     `;
     document.body.appendChild(progressDiv);
+    console.log('Popup de progression créée');
     
     const eventSource = new EventSource('/api/recalculate_tarifs');
+    console.log('EventSource créé');
     
     eventSource.onmessage = function(event) {
+        console.log('Message reçu:', event.data);
         const data = JSON.parse(event.data);
         
         if (data.done) {
+            console.log('Recalcul terminé');
             document.getElementById('recalcProgressText').textContent = '✅ Terminé !';
             document.getElementById('recalcProgressBar').style.width = '100%';
             eventSource.close();
             setTimeout(() => document.body.removeChild(progressDiv), 1500);
         } else {
             const percent = Math.round((data.progress / data.total) * 100);
+            console.log(`Progression: ${data.progress}/${data.total} (${percent}%)`);
             document.getElementById('recalcProgressText').textContent = 
                 `Traitement: ${data.progress} / ${data.total} mesures (${percent}%)`;
             document.getElementById('recalcProgressBar').style.width = percent + '%';
         }
     };
     
-    eventSource.onerror = function() {
+    eventSource.onerror = function(error) {
+        console.error('Erreur EventSource:', error);
         document.getElementById('recalcProgressText').textContent = '❌ Erreur lors du recalcul';
         eventSource.close();
         setTimeout(() => document.body.removeChild(progressDiv), 2000);
@@ -512,44 +538,46 @@ function showRecalculateProgress() {
 }
 
 // Analyse des données
-analyzeBtn.addEventListener('click', () => {
-    if (!uploadedFilename) {
-        alert('Veuillez d\'abord uploader un fichier CSV');
-        return;
-    }
-    
-    const contractElements = document.querySelectorAll('.contract-accordion');
-    if (contractElements.length === 0) {
-        alert('⚠️ Veuillez configurer et enregistrer au moins un contrat avant d\'analyser');
-        return;
-    }
-    
-    analyzeBtn.disabled = true;
-    analyzeBtn.innerHTML = '<div class="spinner" style="width: 20px; height: 20px; display: inline-block; margin-right: 10px;"></div>Analyse en cours...';
-    
-    fetch('/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: uploadedFilename })
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            sessionStorage.setItem('charts', JSON.stringify(data.charts));
-            sessionStorage.setItem('stats', JSON.stringify(data.stats));
-            window.location.href = '/dashboard';
-        } else {
-            alert('❌ Erreur: ' + data.error);
+if (analyzeBtn) {
+    analyzeBtn.addEventListener('click', () => {
+        if (!uploadedFilename) {
+            alert('Veuillez d\'abord uploader un fichier CSV');
+            return;
+        }
+        
+        const contractElements = document.querySelectorAll('.contract-accordion');
+        if (contractElements.length === 0) {
+            alert('⚠️ Veuillez configurer et enregistrer au moins un contrat avant d\'analyser');
+            return;
+        }
+        
+        analyzeBtn.disabled = true;
+        analyzeBtn.innerHTML = '<div class="spinner" style="width: 20px; height: 20px; display: inline-block; margin-right: 10px;"></div>Analyse en cours...';
+        
+        fetch('/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: uploadedFilename })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                sessionStorage.setItem('charts', JSON.stringify(data.charts));
+                sessionStorage.setItem('stats', JSON.stringify(data.stats));
+                window.location.href = '/dashboard';
+            } else {
+                alert('❌ Erreur: ' + data.error);
+                analyzeBtn.disabled = false;
+                analyzeBtn.innerHTML = '🚀 Lancer l\'analyse';
+            }
+        })
+        .catch(error => {
+            alert('❌ Erreur: ' + error.message);
             analyzeBtn.disabled = false;
             analyzeBtn.innerHTML = '🚀 Lancer l\'analyse';
-        }
-    })
-    .catch(error => {
-        alert('❌ Erreur: ' + error.message);
-        analyzeBtn.disabled = false;
-        analyzeBtn.innerHTML = '🚀 Lancer l\'analyse';
+        });
     });
-});
+}
 
 // Charger les contrats au démarrage
 window.addEventListener('DOMContentLoaded', async () => {

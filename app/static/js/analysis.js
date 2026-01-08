@@ -28,6 +28,8 @@ filterType.addEventListener('change', (e) => {
             break;
         case 'day':
             dayFilter.classList.remove('hidden');
+            if (monthModeWrapper) monthModeWrapper.classList.add('hidden');
+            if (monthSeriesTypeWrapper) monthSeriesTypeWrapper.classList.add('hidden');
             break;
     }
 });
@@ -43,27 +45,33 @@ fetch('/api/stats')
             const minYear = minDate.getFullYear();
             const maxYear = maxDate.getFullYear();
             
-            // Remplir les sélecteurs d'année
+            // Remplir les sélecteurs d'année (seulement s'ils existent)
             const yearSelect = document.getElementById('yearSelect');
             const monthYear = document.getElementById('monthYear');
             
-            for (let year = minYear; year <= maxYear; year++) {
-                const option1 = document.createElement('option');
-                option1.value = year;
-                option1.textContent = year;
-                yearSelect.appendChild(option1);
+            if (yearSelect || monthYear) {
+                for (let year = minYear; year <= maxYear; year++) {
+                    if (yearSelect) {
+                        const option1 = document.createElement('option');
+                        option1.value = year;
+                        option1.textContent = year;
+                        yearSelect.appendChild(option1);
+                    }
+                    
+                    if (monthYear) {
+                        const option2 = document.createElement('option');
+                        option2.value = year;
+                        option2.textContent = year;
+                        monthYear.appendChild(option2);
+                    }
+                }
                 
-                const option2 = document.createElement('option');
-                option2.value = year;
-                option2.textContent = year;
-                monthYear.appendChild(option2);
-            }
-            
-            // Sélectionner l'année courante par défaut
-            const currentYear = new Date().getFullYear();
-            if (currentYear >= minYear && currentYear <= maxYear) {
-                yearSelect.value = currentYear;
-                monthYear.value = currentYear;
+                // Sélectionner l'année courante par défaut
+                const currentYear = new Date().getFullYear();
+                if (currentYear >= minYear && currentYear <= maxYear) {
+                    if (yearSelect) yearSelect.value = currentYear;
+                    if (monthYear) monthYear.value = currentYear;
+                }
             }
             
             // Lancer automatiquement l'analyse de la dernière semaine
@@ -81,6 +89,9 @@ fetch('/api/stats')
     });
 
 // Analyser la période sélectionnée
+let lastAnalysisData = null;
+let lastFilterType = null;
+
 analyzeBtn.addEventListener('click', () => {
     const type = filterType.value;
     let filters = { filter_type: type };
@@ -91,10 +102,10 @@ analyzeBtn.addEventListener('click', () => {
             filters.end_date = document.getElementById('endDate').value;
             break;
         case 'year':
-            filters.year = parseInt(document.getElementById('yearSelect').value);
+            // Plus de sélection d'année, toutes les années seront comparées
             break;
         case 'month':
-            filters.year = parseInt(document.getElementById('monthYear').value);
+            // Plus de sélection d'année, seulement le mois
             filters.month = parseInt(document.getElementById('monthSelect').value);
             break;
         case 'day':
@@ -119,6 +130,8 @@ analyzeBtn.addEventListener('click', () => {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
+            lastAnalysisData = data;
+            lastFilterType = type;
             displayResults(data, type);
             resultsSection.classList.remove('hidden');
             resultsSection.scrollIntoView({ behavior: 'smooth' });
@@ -137,27 +150,77 @@ analyzeBtn.addEventListener('click', () => {
 });
 
 function displayResults(data, filterType) {
+    // **TRIER LES DONNÉES PAR DATE CHRONOLOGIQUE AVANT AFFICHAGE**
+    if (!data.chart_data.type || data.chart_data.type === 'simple') {
+        // Pour les graphiques simples (non-comparaison), trier par date
+        if (data.chart_data.labels && data.chart_data.values && data.chart_data.costs) {
+            // Créer un tableau d'objets combinés pour garder la correspondance
+            const combined = data.chart_data.labels.map((label, idx) => ({
+                label: label,
+                value: data.chart_data.values[idx],
+                cost: data.chart_data.costs[idx],
+                date: new Date(label)  // Convertir en date pour tri
+            }));
+            
+            // Trier par date chronologique
+            combined.sort((a, b) => a.date - b.date);
+            
+            // Reconstruire les tableaux triés
+            data.chart_data.labels = combined.map(item => item.label);
+            data.chart_data.values = combined.map(item => item.value);
+            data.chart_data.costs = combined.map(item => item.cost);
+        }
+    }
+    
     // Afficher les statistiques
     const statsResults = document.getElementById('statsResults');
     const stats = data.stats;
     
     statsResults.innerHTML = `
+    <div class="stats-container">
         <div class="stat-card">
-            <h3>Consommation totale</h3>
+            <h6>Consommation totale</h6>
             <p class="stat-value">${stats.total_consumption_kwh} kWh</p>
         </div>
         <div class="stat-card">
-            <h3>Coût total</h3>
+            <h6>Coût total</h6>
             <p class="stat-value">${stats.total_cost_euro} €</p>
         </div>
-        <div class="stat-card">
-            <h3>Prix moyen/kWh</h3>
-            <p class="stat-value">${stats.avg_price_per_kwh} €</p>
-        </div>
-        <div class="stat-card">
-            <h3>Nombre de points</h3>
-            <p class="stat-value">${stats.data_points}</p>
-        </div>
+    </div>
+
+    <style>
+    .stats-container {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 12px;
+        text-align: center;
+        margin-top: 15px;
+    }
+
+    .stat-card {
+        padding: 10px;
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        background: #f9f9f9;
+    }
+
+    .stat-card h6 {
+        margin: 0 0 4px 0;
+        font-size: 0.85rem;
+    }
+
+    .stat-value {
+        margin: 0;
+        font-size: 1.1rem;
+        font-weight: 600;
+    }
+
+    @media (min-width: 768px) {
+        .stats-container {
+            grid-template-columns: repeat(4, 1fr);
+        }
+    }
+    </style>
     `;
     
     // Déterminer le label selon la granularité
@@ -198,11 +261,10 @@ function displayResults(data, filterType) {
                     const minutes = date.getMinutes();
                     const day = date.getDate();
                     const month = date.getMonth() + 1;
-                    const year = date.getFullYear();
                     
                     // Afficher l'heure uniquement sur la 1ère barre de l'heure (xx:00)
                     if (minutes === 0) {
-                        return `{hour|${hour}h}\n{date|${day}/${month}/${year}}`;
+                        return `{hour|${hour}h}\n{date|${day}/${month}}`;
                     }
                     return '';
                 },
@@ -215,37 +277,73 @@ function displayResults(data, filterType) {
             }
         };
     } else if (filterType === 'month') {
-        // Pour un mois : afficher jour
-        xAxisConfig = {
-            type: 'category',
-            data: data.chart_data.labels.map(label => label.split('-')[2] || label),
-            name: xAxisLabel,
-            nameLocation: 'middle',
-            nameGap: 30,
-            axisLabel: {
-                rotate: 45,
-                interval: 0,
-                fontSize: 11
-            }
-        };
+        // Comparaison multi-années du mois : toujours en mode comparaison
+        if (data.chart_data.type === 'month_comparison') {
+            xAxisLabel = 'Jour';
+            seriesLabel = 'Comparaison mensuelle';
+            xAxisConfig = {
+                type: 'category',
+                data: data.chart_data.labels,
+                name: xAxisLabel,
+                nameLocation: 'middle',
+                nameGap: 30,
+                axisLabel: {
+                    interval: 0,
+                    fontSize: 11
+                }
+            };
+        } else {
+            // Cas simple (ne devrait plus arriver)
+            xAxisConfig = {
+                type: 'category',
+                data: data.chart_data.labels.map(label => label.split('-')[2] || label),
+                name: xAxisLabel,
+                nameLocation: 'middle',
+                nameGap: 30,
+                axisLabel: {
+                    rotate: 45,
+                    interval: 0,
+                    fontSize: 11
+                }
+            };
+        }
     } else if (filterType === 'year') {
-        // Pour une année : afficher mois
-        const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
-        xAxisConfig = {
-            type: 'category',
-            data: data.chart_data.labels.map(label => {
-                const month = label.split('-')[1];
-                return monthNames[parseInt(month) - 1] || label;
-            }),
-            name: xAxisLabel,
-            nameLocation: 'middle',
-            nameGap: 30,
-            axisLabel: {
-                rotate: 45,
-                interval: 0,
-                fontSize: 11
-            }
-        };
+        // Comparaison multi-années : toutes les années
+        if (data.chart_data.type === 'year_comparison') {
+            xAxisLabel = 'Mois';
+            seriesLabel = 'Comparaison annuelle';
+            const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+            xAxisConfig = {
+                type: 'category',
+                data: data.chart_data.labels.map(m => monthNames[m - 1]),
+                name: xAxisLabel,
+                nameLocation: 'middle',
+                nameGap: 30,
+                axisLabel: {
+                    rotate: 45,
+                    interval: 0,
+                    fontSize: 11
+                }
+            };
+        } else {
+            // Cas simple (ne devrait plus arriver)
+            const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+            xAxisConfig = {
+                type: 'category',
+                data: data.chart_data.labels.map(label => {
+                    const month = label.split('-')[1];
+                    return monthNames[parseInt(month) - 1] || label;
+                }),
+                name: xAxisLabel,
+                nameLocation: 'middle',
+                nameGap: 30,
+                axisLabel: {
+                    rotate: 45,
+                    interval: 0,
+                    fontSize: 11
+                }
+            };
+        }
     } else if (filterType === 'range' && data.stats.data_points > 50) {
         // Pour plages longues : affichage multi-niveaux
         xAxisConfig = {
@@ -274,18 +372,21 @@ function displayResults(data, filterType) {
             }
         };
     } else {
-        // Pour plages courtes : heures
+        // Pour plages courtes : conserver l'ordre chronologique avec libellés datetime
         xAxisConfig = {
             type: 'category',
-            data: data.chart_data.labels.map(label => {
-                const date = new Date(label);
-                return date.getHours() + 'h';
-            }),
+            data: data.chart_data.labels,
             name: xAxisLabel,
             nameLocation: 'middle',
             nameGap: 30,
             axisLabel: {
-                rotate: 45,
+                formatter: function(value) {
+                    const date = new Date(value);
+                    const hour = date.getHours();
+                    const day = date.getDate();
+                    const month = date.getMonth() + 1;
+                    return `${hour}h\n${day}/${month}`;
+                },
                 interval: 0,
                 fontSize: 11
             }
@@ -294,7 +395,70 @@ function displayResults(data, filterType) {
     
     // GRAPHIQUE avec Apache ECharts
     const chartsResults = document.getElementById('chartsResults');
-    chartsResults.innerHTML = '<div class="card"><div id="chart" style="width:100%; height:500px;"></div></div>';
+    
+    // Déterminer si c'est une comparaison multi-années (mois ou année)
+    const isComparison = (data.chart_data.type === 'month_comparison' || data.chart_data.type === 'year_comparison');
+    
+    // Mode d'affichage (consommation par défaut)
+    let displayMode = 'consumption';  // Par défaut, consommation
+    
+    // Ajouter un switch toggle si c'est une comparaison multi-années
+    let switchHtml = '';
+    if (isComparison) {
+        switchHtml = `
+        <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 15px; gap: 10px;">
+            <span style="font-weight: ${displayMode === 'consumption' ? 'bold' : 'normal'}; color: ${displayMode === 'consumption' ? '#3498db' : '#666'};">kWh</span>
+            <label class="toggle-switch">
+                <input type="checkbox" id="displayModeToggle" ${displayMode === 'cost' ? 'checked' : ''}>
+                <span class="toggle-slider"></span>
+            </label>
+            <span style="font-weight: ${displayMode === 'cost' ? 'bold' : 'normal'}; color: ${displayMode === 'cost' ? '#27ae60' : '#666'};">€</span>
+        </div>
+        <style>
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 26px;
+        }
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .toggle-slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #3498db;
+            transition: .3s;
+            border-radius: 26px;
+        }
+        .toggle-slider:before {
+            position: absolute;
+            content: "";
+            height: 20px;
+            width: 20px;
+            left: 3px;
+            bottom: 3px;
+            background-color: white;
+            transition: .3s;
+            border-radius: 50%;
+        }
+        .toggle-switch input:checked + .toggle-slider {
+            background-color: #27ae60;
+        }
+        .toggle-switch input:checked + .toggle-slider:before {
+            transform: translateX(24px);
+        }
+        </style>
+        `;
+    }
+    
+    chartsResults.innerHTML = `<div class="card">${switchHtml}<div id="chart" style="width:100%; height:500px;"></div></div>`;
     
     // Détruire l'ancien graphique si existant
     if (window.myChart) {
@@ -304,9 +468,122 @@ function displayResults(data, filterType) {
     // Initialiser ECharts
     const chartDom = document.getElementById('chart');
     window.myChart = echarts.init(chartDom);
+
+    function hexToRgb(hex) {
+        const clean = hex.replace('#', '');
+        const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+        const num = parseInt(full, 16);
+        return {
+            r: (num >> 16) & 255,
+            g: (num >> 8) & 255,
+            b: num & 255
+        };
+    }
+
+    function rgbToHex(r, g, b) {
+        const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+        return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+    }
+
+    function lerp(a, b, t) {
+        return a + (b - a) * t;
+    }
+
+    function interpolateColor(fromHex, toHex, t) {
+        const a = hexToRgb(fromHex);
+        const b = hexToRgb(toHex);
+        return rgbToHex(lerp(a.r, b.r, t), lerp(a.g, b.g, t), lerp(a.b, b.b, t));
+    }
+
+
+    function getYearColor(yearStr, selectedYear, mode) {
+        // Palettes étendues
+        const palettes = {
+            blues: [
+                '#154273', // plus foncé
+                '#20639b',
+                '#2980b9',
+                '#3498db',
+                '#5dade2', // plus clair
+            ],
+            greens: [
+                'rgba(0, 100, 0, 0.85)',
+                'rgba(39, 174, 96, 0.85)',
+                'rgba(46, 204, 113, 0.85)',
+                'rgba(88, 214, 141, 0.85)',
+                'rgba(163, 228, 215, 0.85)'
+            ],
+            oranges: [
+                'rgba(230, 126, 34, 0.85)',
+                'rgba(243, 156, 18, 0.85)',
+                'rgba(241, 196, 15, 0.85)'
+            ],
+            greys: ['#bdc3c7', '#d5dbdb', '#ecf0f1']
+        };
+
+        const year = parseInt(yearStr);
+        const age = selectedYear - year;
+        if (!Number.isFinite(age) || age < 0) {
+            return mode === 'cost' ? palettes.greens[0] : palettes.blues[0];
+        }
+
+        if (mode === 'cost') {
+            // 5 verts pour le mode coût
+            if (age <= 4) return palettes.greens[age];
+            // puis gris
+            const greyIndex = Math.min(age - 5, palettes.greys.length - 1);
+            return palettes.greys[greyIndex];
+        } else {
+            // 5 bleus pour le mode kWh
+            if (age <= 4) return palettes.blues[age];
+            // puis oranges, puis gris
+            if (age <= 7) return palettes.oranges[age - 5];
+            const greyIndex = Math.min(age - 8, palettes.greys.length - 1);
+            return palettes.greys[greyIndex];
+        }
+    }
+
+    // Déterminer si on affiche les prix au-dessus (uniquement si < 30 barres visibles et pas une comparaison)
+    const showPriceLabels = !isComparison && data.chart_data.values && data.chart_data.values.length <= 30;
     
-    // Déterminer si on affiche les prix au-dessus (uniquement si < 30 barres visibles)
-    const showPriceLabels = data.chart_data.values.length <= 30;
+    // Fonction pour créer les séries selon le mode d'affichage
+    function createSeries(mode) {
+        if (isComparison) {
+            // Comparaison multi-années
+            return data.chart_data.series.map(s => {
+                const selectedYear = parseInt(data.chart_data.selected_year);
+                return {
+                    name: s.year,
+                    type: 'bar',
+                    data: mode === 'cost' ? s.costs : s.values,
+                    itemStyle: {
+                        color: getYearColor(s.year, selectedYear, mode)
+                    },
+                    barMaxWidth: 30
+                };
+            });
+        } else {
+            // Graphique simple
+            return [{
+                type: 'bar',
+                data: data.chart_data.values,
+                itemStyle: {
+                    color: mode === 'cost' ? 'rgba(39, 174, 96, 0.85)' : '#3498db'
+                },
+                label: {
+                    show: showPriceLabels,
+                    position: 'top',
+                    formatter: function(params) {
+                        const cost = data.chart_data.costs[params.dataIndex];
+                        return cost.toFixed(2) + '€';
+                    },
+                    fontSize: 10,
+                    color: '#333'
+                },
+                barMaxWidth: 50
+            }];
+        }
+    }
     
     // Configuration ECharts
     const option = {
@@ -318,7 +595,31 @@ function displayResults(data, filterType) {
                 fontWeight: 'bold'
             }
         },
-        tooltip: {
+        tooltip: isComparison ? {
+            trigger: 'axis',
+            formatter: function(params) {
+                const label = params[0]?.axisValue;
+                const labelText = filterType === 'month' ? `Jour ${label}` : `Mois: ${label}`;
+                let html = `<strong>${labelText}</strong><br/>`;
+
+                params.forEach(p => {
+                    if (p.data == null) return;
+                    const serie = data.chart_data.series.find(s => s.year === p.seriesName);
+                    const cost = serie?.costs?.[p.dataIndex];
+                    const kwh = serie?.values?.[p.dataIndex];
+                    if (displayMode === 'cost') {
+                        const costVal = (p.data != null) ? Number(p.data).toFixed(2) : (cost != null ? Number(cost).toFixed(2) : null);
+                        const kwhText = (kwh != null) ? ` • ${Number(kwh).toFixed(2)} kWh` : '';
+                        html += `${p.marker}<strong>${p.seriesName}</strong>: ${costVal} €${kwhText}<br/>`;
+                    } else {
+                        const kwhVal = (p.data != null) ? Number(p.data).toFixed(2) : (kwh != null ? Number(kwh).toFixed(2) : null);
+                        const costText = (cost != null) ? ` • ${Number(cost).toFixed(2)} €` : '';
+                        html += `${p.marker}<strong>${p.seriesName}</strong>: ${kwhVal} kWh${costText}<br/>`;
+                    }
+                });
+                return html;
+            }
+        } : {
             trigger: 'axis',
             formatter: function(params) {
                 const param = params[0];
@@ -344,7 +645,7 @@ function displayResults(data, filterType) {
             filterMode: 'none'
         }],
         grid: {
-            left: '3%',
+            left: 10,
             right: '4%',
             bottom: '15%',
             top: showPriceLabels ? '20%' : '15%',
@@ -353,32 +654,64 @@ function displayResults(data, filterType) {
         xAxis: xAxisConfig,
         yAxis: {
             type: 'value',
-            name: 'kWh',
-            nameLocation: 'middle',
-            nameGap: 50
+            name: isComparison ? 'kWh' : 'kWh',
+            nameLocation: 'end',
+            nameGap: 10,
+            nameTextStyle: {
+                align: 'right',
+                padding: [0, 0, 10, 0]
+            },
+            axisLabel: {
+                formatter: '{value}'
+            }
         },
-        series: [{
-            type: 'bar',
-            data: data.chart_data.values,
-            itemStyle: {
-                color: '#3498db'
-            },
-            label: {
-                show: showPriceLabels,
-                position: 'top',
-                formatter: function(params) {
-                    const cost = data.chart_data.costs[params.dataIndex];
-                    return cost.toFixed(2) + '€';
-                },
-                fontSize: 10,
-                color: '#333'
-            },
-            barMaxWidth: 50
-        }]
+        legend: isComparison ? {
+            top: 45,
+            type: 'scroll'
+        } : undefined,
+        series: createSeries(displayMode)
     };
     
     // Appliquer la configuration
     window.myChart.setOption(option);
+    
+    // Gérer le changement du toggle switch (si comparaison)
+    if (isComparison) {
+        const toggle = document.getElementById('displayModeToggle');
+        if (toggle) {
+            toggle.addEventListener('change', function() {
+                displayMode = this.checked ? 'cost' : 'consumption';
+                
+                // Mettre à jour les labels (gras pour la sélection active)
+                const labels = this.parentElement.parentElement.querySelectorAll('span');
+                if (displayMode === 'consumption') {
+                    labels[0].style.fontWeight = 'bold';
+                    labels[0].style.color = '#3498db';
+                    labels[1].style.fontWeight = 'normal';
+                    labels[1].style.color = '#666';
+                } else {
+                    labels[0].style.fontWeight = 'normal';
+                    labels[0].style.color = '#666';
+                    labels[1].style.fontWeight = 'bold';
+                    labels[1].style.color = '#27ae60';
+                }
+                
+                // Mettre à jour le graphique
+                option.yAxis.name = displayMode === 'cost' ? '€' : 'kWh';
+                option.yAxis.nameLocation = 'end';
+                option.yAxis.nameGap = 10;
+                option.yAxis.nameTextStyle = {
+                    align: 'right',
+                    padding: [0, 0, 10, 0]
+                };
+                option.series = createSeries(displayMode);
+                option.title.text = displayMode === 'cost' 
+                    ? (filterType === 'month' ? 'Comparaison mensuelle (€)' : 'Comparaison annuelle (€)')
+                    : (filterType === 'month' ? 'Comparaison mensuelle (kWh)' : 'Comparaison annuelle (kWh)');
+                window.myChart.setOption(option);
+            });
+        }
+    }
     
     // Rendre le graphique responsive
     window.addEventListener('resize', function() {

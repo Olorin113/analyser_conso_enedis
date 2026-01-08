@@ -5,6 +5,14 @@ from datetime import datetime, time, timedelta
 import os
 import sys
 from werkzeug.utils import secure_filename
+import logging
+
+# Configuration du logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 # Ajouter le répertoire app au path pour les imports locaux
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +36,8 @@ os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 # Initialiser la base de données
 db = Database()
 
+logger.info("Application démarrée")
+
 # Helper Jinja2 pour parser les dates
 @app.template_filter('strptime')
 def strptime_filter(date_string, format):
@@ -40,29 +50,13 @@ def allowed_file(filename):
 
 @app.route('/')
 def index():
-    """Page d'accueil = Dashboard"""
-    # Charger les stats depuis la DB
-    stats = db.get_stats_summary()
-    date_range = db.get_date_range()
-    
-    # Calculer le nombre de jours de la période
-    if stats and date_range:
-        try:
-            first_dt = datetime.fromisoformat(stats['first_date'].replace('T', ' '))
-            last_dt = datetime.fromisoformat(stats['last_date'].replace('T', ' '))
-            stats['period_days'] = (last_dt - first_dt).days + 1
-        except:
-            stats['period_days'] = 0
-    
-    return render_template('dashboard_home.html',
-                         stats=stats,
-                         date_range=date_range,
-                         has_data=date_range is not None)
+    """Page d'accueil = Analyse"""
+    return render_template('analysis.html')
 
 @app.route('/configuration')
 def configuration():
     """Page de configuration"""
-    return render_template('index.html')
+    return render_template('configuration.html')
 
 @app.route('/upload', methods=['POST'])
 def upload_file():
@@ -117,16 +111,20 @@ def get_contracts():
 def configure():
     try:
         config = request.json
+        logger.info(f"Configuration reçue avec {len(config.get('contracts', []))} contrats")
         processor.set_config(config)
         
         # Sauvegarder les contrats en base
         if 'contracts' in config:
+            logger.info(f"Sauvegarde de {len(config['contracts'])} contrats en base...")
             changed_periods = db.save_contracts(config['contracts'])
+            logger.info(f"Périodes modifiées: {len(changed_periods)}")
             
             # Stocker les périodes modifiées pour le recalcul
             app.config['CHANGED_PERIODS'] = changed_periods
             
             # Déclencher le recalcul des tarifs en arrière-plan
+            logger.info("Retour de la réponse avec recalculate=True")
             return jsonify({
                 'success': True,
                 'message': 'Configuration enregistrée, recalcul des tarifs en cours...',
@@ -134,12 +132,14 @@ def configure():
                 'changed_periods_count': len(changed_periods)
             })
         
+        logger.warning("Aucun contrat trouvé dans la configuration")
         return jsonify({
             'success': True,
             'message': 'Configuration enregistrée'
         })
     
     except Exception as e:
+        logger.error(f"Erreur lors de la configuration: {str(e)}", exc_info=True)
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/recalculate_tarifs', methods=['GET', 'POST'])
@@ -148,10 +148,13 @@ def recalculate_tarifs():
     try:
         # Récupérer les périodes modifiées
         changed_periods = app.config.get('CHANGED_PERIODS', None)
+        logger.info(f"Début du recalcul des tarifs pour {len(changed_periods) if changed_periods else 'toutes les'} périodes")
         
         def generate():
             for progress, total in db.recalculate_all_tarifs(changed_periods):
+                logger.info(f"Progression: {progress}/{total}")
                 yield f"data: {json.dumps({'progress': progress, 'total': total})}\n\n"
+            logger.info("Recalcul terminé")
             yield f"data: {json.dumps({'done': True})}\n\n"
             
             # Nettoyer après recalcul
@@ -159,6 +162,7 @@ def recalculate_tarifs():
         
         return app.response_class(generate(), mimetype='text/event-stream')
     except Exception as e:
+        logger.error(f"Erreur lors du recalcul: {str(e)}", exc_info=True)
         return jsonify({'error': str(e)}), 500
 
 @app.route('/analyze', methods=['POST'])
@@ -211,6 +215,10 @@ def get_filtered_data():
         filter_type = filters.get('filter_type', 'range')  # range, year, month, day
         
         conn = db.get_connection()
+
+        total_consumption = 0
+        total_cost = 0
+        data_points = 0
         
         # Choisir la table selon la granularité
         if filter_type == 'day' or filter_type == 'range':
@@ -243,65 +251,175 @@ def get_filtered_data():
             
             # Pour affichage heure par heure
             df['datetime'] = pd.to_datetime(df['datetime'])
+            df = df.sort_values('datetime')  # Tri explicite par datetime
+            df = df.reset_index(drop=True)  # Réinitialiser l'index
+            
             chart_data = {
                 'labels': [dt.strftime('%Y-%m-%d %H:%M') for dt in df['datetime']],
                 'values': df['consumption_kwh'].tolist(),
                 'costs': df['cost_euro'].tolist()
             }
+
+            total_consumption = float(df['consumption_kwh'].sum())
+            total_cost = float(df['cost_euro'].sum())
+            data_points = int(len(df))
             
         elif filter_type == 'month':
-            # Utiliser tarif_jour pour afficher jour par jour dans le mois
-            year_month = f"{filters['year']}-{filters['month']:02d}"
-            query = '''
-                SELECT date, consumption_kwh, cost_euro
-                FROM tarif_jour
-                WHERE strftime('%Y-%m', date) = ?
-                ORDER BY date
-            '''
-            df = pd.read_sql_query(query, conn, params=[year_month])
+            # Récupérer le mois demandé pour TOUTES les années disponibles (comparaison multi-années)
+            selected_month = filters['month']
+            # Déterminer l'année courante comme année de référence (pour couleurs)
+            current_year = datetime.now().year
             
-            if len(df) == 0:
+            # Récupérer toutes les années disponibles pour ce mois
+            query_years = '''
+                SELECT DISTINCT strftime('%Y', date) as year
+                FROM tarif_jour
+                WHERE CAST(strftime('%m', date) AS INTEGER) = ?
+                ORDER BY year DESC
+            '''
+            df_years = pd.read_sql_query(query_years, conn, params=[selected_month])
+            
+            if len(df_years) == 0:
                 conn.close()
                 return jsonify({'error': 'Aucune donnée pour ce mois'}), 404
             
+            # Récupérer les données jour par jour pour chaque année
+            all_years_data = {}
+            for year in df_years['year'].tolist():
+                year_month = f"{year}-{selected_month:02d}"
+                query = '''
+                    SELECT date, consumption_kwh, cost_euro
+                    FROM tarif_jour
+                    WHERE strftime('%Y-%m', date) = ?
+                    ORDER BY date
+                '''
+                df_year = pd.read_sql_query(query, conn, params=[year_month])
+                
+                if len(df_year) > 0:
+                    df_year['date'] = pd.to_datetime(df_year['date'])
+                    df_year['day'] = df_year['date'].dt.day
+                    df_year = df_year.sort_values('day')
+                    
+                    all_years_data[year] = {
+                        'days': df_year['day'].tolist(),
+                        'values': df_year['consumption_kwh'].tolist(),
+                        'costs': df_year['cost_euro'].tolist()
+                    }
+            
+            # Préparer les données pour le graphique multi-séries
+            # Labels = jours du mois (1 à 31)
+            max_day = max([max(data['days']) for data in all_years_data.values()])
             chart_data = {
-                'labels': df['date'].tolist(),
-                'values': df['consumption_kwh'].tolist(),
-                'costs': df['cost_euro'].tolist()
+                'type': 'month_comparison',
+                'selected_year': current_year,  # Année courante comme référence
+                'selected_month': selected_month,
+                'labels': list(range(1, max_day + 1)),  # Jours 1 à 31
+                'series': []
             }
+            
+            # Créer une série par année
+            for year in sorted(all_years_data.keys(), reverse=True):
+                data = all_years_data[year]
+                # Créer un tableau avec None pour les jours manquants
+                values_by_day = [None] * max_day
+                costs_by_day = [None] * max_day
+                
+                for i, day in enumerate(data['days']):
+                    values_by_day[day - 1] = data['values'][i]
+                    costs_by_day[day - 1] = data['costs'][i]
+                
+                chart_data['series'].append({
+                    'year': year,
+                    'values': values_by_day,
+                    'costs': costs_by_day
+                })
+            
+            # Stats globales : SOMME DE TOUTES LES ANNÉES pour ce mois
+            total_consumption = 0
+            total_cost = 0
+            data_points = 0
+            for year_data in all_years_data.values():
+                total_consumption += sum(year_data['values'])
+                total_cost += sum(year_data['costs'])
+                data_points += len(year_data['values'])
             
         elif filter_type == 'year':
-            # Utiliser tarif_mois pour afficher mois par mois
-            year_str = str(filters['year'])
+            # Comparaison de toutes les années disponibles (afficher toutes les années)
             query = '''
-                SELECT year_month, consumption_kwh, cost_euro
+                SELECT DISTINCT substr(year_month, 1, 4) as year
                 FROM tarif_mois
-                WHERE year_month LIKE ?
-                ORDER BY year_month
+                ORDER BY year
             '''
-            df = pd.read_sql_query(query, conn, params=[f"{year_str}%"])
+            df_years = pd.read_sql_query(query, conn)
             
-            if len(df) == 0:
+            if len(df_years) == 0:
                 conn.close()
-                return jsonify({'error': 'Aucune donnée pour cette année'}), 404
+                return jsonify({'error': 'Aucune donnée disponible'}), 404
             
+            # Récupérer les données pour chaque année
+            all_years_data = {}
+            for year_row in df_years.itertuples():
+                year = year_row.year
+                query_year = '''
+                    SELECT year_month, consumption_kwh, cost_euro
+                    FROM tarif_mois
+                    WHERE year_month LIKE ?
+                    ORDER BY year_month
+                '''
+                df_year = pd.read_sql_query(query_year, conn, params=[f"{year}%"])
+                
+                if len(df_year) > 0:
+                    df_year['month'] = df_year['year_month'].str[-2:].astype(int)
+                    df_year = df_year.sort_values('month')
+                    
+                    all_years_data[year] = {
+                        'months': df_year['month'].tolist(),
+                        'values': df_year['consumption_kwh'].tolist(),
+                        'costs': df_year['cost_euro'].tolist()
+                    }
+            
+            # Préparer les données multi-séries
             chart_data = {
-                'labels': df['year_month'].tolist(),
-                'values': df['consumption_kwh'].tolist(),
-                'costs': df['cost_euro'].tolist()
+                'type': 'year_comparison',
+                'selected_year': datetime.now().year,  # Année courante comme référence
+                'labels': list(range(1, 13)),  # Mois 1 à 12
+                'series': []
             }
+            
+            # Créer une série par année
+            for year in sorted(all_years_data.keys(), reverse=True):
+                data = all_years_data[year]
+                # Créer un tableau avec None pour les mois manquants
+                values_by_month = [None] * 12
+                costs_by_month = [None] * 12
+                
+                for i, month in enumerate(data['months']):
+                    values_by_month[month - 1] = data['values'][i]
+                    costs_by_month[month - 1] = data['costs'][i]
+                
+                chart_data['series'].append({
+                    'year': year,
+                    'values': values_by_month,
+                    'costs': costs_by_month
+                })
+            
+            # Stats globales : SOMME DE TOUTES LES ANNÉES
+            total_consumption = 0
+            total_cost = 0
+            data_points = 0
+            for year_data in all_years_data.values():
+                total_consumption += sum([v for v in year_data['values'] if v is not None])
+                total_cost += sum([c for c in year_data['costs'] if c is not None])
+                data_points += len([v for v in year_data['values'] if v is not None])
         
         conn.close()
         
         # Calculer stats globales
-        total_consumption = df['consumption_kwh'].sum()
-        total_cost = df['cost_euro'].sum()
-        
         stats = {
             'total_consumption_kwh': round(total_consumption, 2),
             'total_cost_euro': round(total_cost, 2),
             'avg_price_per_kwh': round(total_cost / total_consumption, 4) if total_consumption > 0 else 0,
-            'data_points': len(df)
+            'data_points': data_points
         }
         
         return jsonify({
