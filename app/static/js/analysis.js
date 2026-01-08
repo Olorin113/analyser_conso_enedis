@@ -180,127 +180,105 @@ function displayResults(data, filterType) {
         }
     }
     
-    // GRAPHIQUE avec uPlot (ULTRA RAPIDE)
+    // GRAPHIQUE avec Apache ECharts
     const chartsResults = document.getElementById('chartsResults');
-    chartsResults.innerHTML = '<div class="card"><div id="chart" style="height: 500px;"></div></div>';
+    chartsResults.innerHTML = '<div class="card"><div id="chart" style="width:100%; height:500px;"></div></div>';
     
-    // Conversion des labels en timestamps pour uPlot
-    const timestamps = data.chart_data.labels.map(label => {
-        return new Date(label).getTime() / 1000;
-    });
-    
-    const chartData = [
-        timestamps,
-        data.chart_data.values
-    ];
-    
-    const opts = {
-        width: document.getElementById('chart').offsetWidth - 40,
-        height: 450,
-        title: seriesLabel,
-        series: [
-            {},
-            {
-                label: seriesLabel,
-                stroke: "rgb(52, 152, 219)",
-                fill: "rgba(52, 152, 219, 0.1)",
-                width: 2,
-                points: { show: data.stats.data_points < 100 }
-            }
-        ],
-        axes: [
-            {
-                space: 80,
-                incrs: [
-                    60,
-                    60 * 5,
-                    60 * 10,
-                    60 * 15,
-                    60 * 30,
-                    3600,
-                    3600 * 2,
-                    3600 * 4,
-                    3600 * 6,
-                    3600 * 12,
-                    86400,
-                    86400 * 7,
-                    86400 * 30
-                ]
-            },
-            {
-                label: "kWh",
-                labelSize: 30,
-                size: 50
-            }
-        ],
-        scales: {
-            x: {
-                time: true
-            }
-        },
-        hooks: {
-            setCursor: [
-                u => {
-                    const idx = u.cursor.idx;
-                    if (idx !== null && idx !== undefined) {
-                        const consumption = data.chart_data.values[idx];
-                        const cost = data.chart_data.costs[idx];
-                        const label = data.chart_data.labels[idx];
-                        
-                        // Tooltip personnalisé
-                        let tooltip = document.getElementById('uplot-tooltip');
-                        if (!tooltip) {
-                            tooltip = document.createElement('div');
-                            tooltip.id = 'uplot-tooltip';
-                            tooltip.style.cssText = `
-                                position: absolute;
-                                background: rgba(0,0,0,0.8);
-                                color: white;
-                                padding: 8px 12px;
-                                border-radius: 4px;
-                                font-size: 12px;
-                                pointer-events: none;
-                                z-index: 9999;
-                            `;
-                            document.body.appendChild(tooltip);
-                        }
-                        
-                        tooltip.innerHTML = `
-                            <div><strong>${label}</strong></div>
-                            <div>Consommation: <strong>${consumption.toFixed(2)} kWh</strong></div>
-                            <div>Coût: <strong>${cost.toFixed(2)} €</strong></div>
-                        `;
-                        
-                        const rect = u.over.getBoundingClientRect();
-                        tooltip.style.left = (rect.left + u.cursor.left + 10) + 'px';
-                        tooltip.style.top = (rect.top + u.cursor.top - 50) + 'px';
-                        tooltip.style.display = 'block';
-                    }
-                }
-            ],
-            setSelect: [
-                u => {
-                    const tooltip = document.getElementById('uplot-tooltip');
-                    if (tooltip) tooltip.style.display = 'none';
-                }
-            ]
-        }
-    };
-    
-    // Destruction du graphique précédent
-    if (window.uPlotInstance) {
-        window.uPlotInstance.destroy();
+    // Détruire l'ancien graphique si existant
+    if (window.myChart) {
+        window.myChart.dispose();
     }
     
-    window.uPlotInstance = new uPlot(opts, chartData, document.getElementById('chart'));
+    // Initialiser ECharts
+    const chartDom = document.getElementById('chart');
+    window.myChart = echarts.init(chartDom);
     
-    // Redimensionnement responsive
-    window.addEventListener('resize', () => {
-        if (window.uPlotInstance) {
-            window.uPlotInstance.setSize({
-                width: document.getElementById('chart').offsetWidth - 40,
-                height: 450
-            });
+    // Configuration ECharts
+    const option = {
+        title: {
+            text: seriesLabel,
+            left: 'center',
+            textStyle: {
+                fontSize: 16,
+                fontWeight: 'bold'
+            }
+        },
+        tooltip: {
+            trigger: 'axis',
+            formatter: function(params) {
+                const param = params[0];
+                const label = data.chart_data.labels[param.dataIndex];
+                const consumption = data.chart_data.values[param.dataIndex];
+                const cost = data.chart_data.costs[param.dataIndex];
+                return `<strong>${label}</strong><br/>` +
+                       `Consommation: <strong>${consumption.toFixed(2)} kWh</strong><br/>` +
+                       `Coût: <strong>${cost.toFixed(2)} €</strong>`;
+            }
+        },
+        dataZoom: [{
+            type: 'slider',
+            start: 0,
+            end: 100,
+            height: 30,
+            bottom: 10,
+            filterMode: 'none'
+        }, {
+            type: 'inside',
+            start: 0,
+            end: 100,
+            filterMode: 'none'
+        }],
+        grid: {
+            left: '3%',
+            right: '4%',
+            bottom: '15%',
+            top: '15%',
+            containLabel: true
+        },
+        xAxis: {
+            type: 'category',
+            data: data.chart_data.labels,
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 30,
+            axisLabel: {
+                rotate: 45,
+                interval: 'auto'
+            }
+        },
+        yAxis: {
+            type: 'value',
+            name: 'kWh',
+            nameLocation: 'middle',
+            nameGap: 50
+        },
+        series: [{
+            type: 'bar',
+            data: data.chart_data.values,
+            itemStyle: {
+                color: '#3498db'
+            },
+            label: {
+                show: true,
+                position: 'top',
+                formatter: function(params) {
+                    const cost = data.chart_data.costs[params.dataIndex];
+                    return cost.toFixed(2) + '€';
+                },
+                fontSize: 10,
+                color: '#333'
+            },
+            barMaxWidth: 50
+        }]
+    };
+    
+    // Appliquer la configuration
+    window.myChart.setOption(option);
+    
+    // Rendre le graphique responsive
+    window.addEventListener('resize', function() {
+        if (window.myChart) {
+            window.myChart.resize();
         }
     });
 }
