@@ -7,9 +7,6 @@ Flask
 # Traitement de données
 pandas
 
-# Visualisation
-plotly
-
 # Serveur WSGI production
 gunicorn
 

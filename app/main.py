@@ -1,8 +1,5 @@
 from flask import Flask, render_template, request, jsonify, send_file, redirect
 import pandas as pd
-import plotly.graph_objects as go
-import plotly.express as px
-from plotly.subplots import make_subplots
 import json
 from datetime import datetime, time, timedelta
 import os
