@@ -172,70 +172,25 @@ function displayResults(data, filterType) {
         }
     }
     
-    // Afficher les statistiques
-    const statsResults = document.getElementById('statsResults');
+    // Afficher les statistiques   
     const stats = data.stats;
-    
-    statsResults.innerHTML = `
-    <div class="stats-container">
-        <div class="stat-card">
-            <h6>Consommation totale</h6>
-            <p class="stat-value">${stats.total_consumption_kwh} kWh</p>
-        </div>
-        <div class="stat-card">
-            <h6>Coût total</h6>
-            <p class="stat-value">${stats.total_cost_euro} €</p>
-        </div>
-    </div>
-
-    <style>
-    .stats-container {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 12px;
-        text-align: center;
-        margin-top: 15px;
-    }
-
-    .stat-card {
-        padding: 10px;
-        border: 1px solid #ccc;
-        border-radius: 6px;
-        background: #f9f9f9;
-    }
-
-    .stat-card h6 {
-        margin: 0 0 4px 0;
-        font-size: 0.85rem;
-    }
-
-    .stat-value {
-        margin: 0;
-        font-size: 1.1rem;
-        font-weight: 600;
-    }
-
-    @media (min-width: 768px) {
-        .stats-container {
-            grid-template-columns: repeat(4, 1fr);
-        }
-    }
-    </style>
-    `;
     
     // Déterminer le label selon la granularité
     let xAxisLabel = 'Date';
     let seriesLabel = 'Consommation (kWh)';
     
-    if (filterType === 'day') {
+    if (filterType === 'hours') {
         xAxisLabel = 'Heure';
         seriesLabel = 'Consommation horaire (kWh)';
-    } else if (filterType === 'month') {
+    } else if (filterType === 'day') {
         xAxisLabel = 'Jour';
         seriesLabel = 'Consommation journalière (kWh)';
-    } else if (filterType === 'year') {
+    } else if (filterType === 'month') {
         xAxisLabel = 'Mois';
         seriesLabel = 'Consommation mensuelle (kWh)';
+    } else if (filterType === 'year') {
+        xAxisLabel = 'Années';
+        seriesLabel = 'Consommation annuelle (kWh)';        
     } else {
         if (data.stats.data_points <= 48) {
             xAxisLabel = 'Date/Heure';
@@ -246,7 +201,7 @@ function displayResults(data, filterType) {
     // Configuration de l'axe X selon la granularité
     let xAxisConfig;
     
-    if (filterType === 'day') {
+    if (filterType === 'hour') {
         // Pour un jour : afficher "1h" au-dessus des 4 barres de 15min
         xAxisConfig = {
             type: 'category',
@@ -276,11 +231,11 @@ function displayResults(data, filterType) {
                 rotate: 0
             }
         };
-    } else if (filterType === 'month') {
+    } else if (filterType === 'day') {
         // Comparaison multi-années du mois : toujours en mode comparaison
-        if (data.chart_data.type === 'month_comparison') {
+        if (data.chart_data.type === 'days_comparison') {
             xAxisLabel = 'Jour';
-            seriesLabel = 'Comparaison mensuelle';
+            seriesLabel = 'Comparaison Journalière';
             xAxisConfig = {
                 type: 'category',
                 data: data.chart_data.labels,
@@ -307,11 +262,11 @@ function displayResults(data, filterType) {
                 }
             };
         }
-    } else if (filterType === 'year') {
+    } else if (filterType === 'month') {
         // Comparaison multi-années : toutes les années
-        if (data.chart_data.type === 'year_comparison') {
+        if (data.chart_data.type === 'month_comparison') {
             xAxisLabel = 'Mois';
-            seriesLabel = 'Comparaison annuelle';
+            seriesLabel = 'Comparaison mensuelle';
             const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
             xAxisConfig = {
                 type: 'category',
@@ -344,6 +299,24 @@ function displayResults(data, filterType) {
                 }
             };
         }
+    } else if (filterType === 'year') {
+        // Comparaison annuelle : une barre par année (totaux annuels)
+        xAxisLabel = 'Année';
+        seriesLabel = 'Consommation annuelle totale (kWh)';
+        xAxisConfig = {
+            type: 'category',
+            data: data.chart_data.labels,  // Les années : 2022, 2023, 2024...
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 30,
+            axisLabel: {
+                rotate: 0,
+                interval: 0,
+                fontSize: 12,
+                fontWeight: 'bold'
+            }
+        };
+        
     } else if (filterType === 'range' && data.stats.data_points > 50) {
         // Pour plages longues : affichage multi-niveaux
         xAxisConfig = {
@@ -396,15 +369,18 @@ function displayResults(data, filterType) {
     // GRAPHIQUE avec Apache ECharts
     const chartsResults = document.getElementById('chartsResults');
     
-    // Déterminer si c'est une comparaison multi-années (mois ou année)
-    const isComparison = (data.chart_data.type === 'month_comparison' || data.chart_data.type === 'year_comparison');
+    // Déterminer si c'est une comparaison multi-séries (mois seulement maintenant)
+    const isComparison = (data.chart_data.type === 'month_comparison');
+    
+    // Déterminer si c'est un graphique annuel (totaux par année)
+    const isYearTotals = (data.chart_data.type === 'year_totals');
     
     // Mode d'affichage (consommation par défaut)
     let displayMode = 'consumption';  // Par défaut, consommation
     
-    // Ajouter un switch toggle si c'est une comparaison multi-années
+    // Ajouter un switch toggle si c'est une comparaison multi-années OU un graphique annuel
     let switchHtml = '';
-    if (isComparison) {
+    if (isComparison || isYearTotals) {
         switchHtml = `
         <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 15px; gap: 10px;">
             <span style="font-weight: ${displayMode === 'consumption' ? 'bold' : 'normal'}; color: ${displayMode === 'consumption' ? '#3498db' : '#666'};">kWh</span>
@@ -544,12 +520,12 @@ function displayResults(data, filterType) {
     }
 
     // Déterminer si on affiche les prix au-dessus (uniquement si < 30 barres visibles et pas une comparaison)
-    const showPriceLabels = !isComparison && data.chart_data.values && data.chart_data.values.length <= 30;
+    const showPriceLabels = !isComparison && !isYearTotals && data.chart_data.values && data.chart_data.values.length <= 30;
     
     // Fonction pour créer les séries selon le mode d'affichage
     function createSeries(mode) {
         if (isComparison) {
-            // Comparaison multi-années
+            // Comparaison multi-années (mensuelle)
             return data.chart_data.series.map(s => {
                 const selectedYear = parseInt(data.chart_data.selected_year);
                 return {
@@ -562,11 +538,39 @@ function displayResults(data, filterType) {
                     barMaxWidth: 30
                 };
             });
+        } else if (isYearTotals) {
+            // Graphique annuel : une barre par année avec dégradé de couleurs
+            const currentYear = new Date().getFullYear();
+            return [{
+                type: 'bar',
+                data: mode === 'cost' ? data.chart_data.costs : data.chart_data.values,
+                itemStyle: {
+                    color: function(params) {
+                        const year = parseInt(data.chart_data.labels[params.dataIndex]);
+                        return getYearColor(year, currentYear, mode);
+                    }
+                },
+                label: {
+                    show: true,
+                    position: 'top',
+                    formatter: function(params) {
+                        if (mode === 'cost') {
+                            return params.value.toFixed(0) + ' €';
+                        } else {
+                            return params.value.toFixed(0) + ' kWh';
+                        }
+                    },
+                    fontSize: 12,
+                    fontWeight: 'bold',
+                    color: '#333'
+                },
+                barMaxWidth: 80
+            }];
         } else {
             // Graphique simple
             return [{
                 type: 'bar',
-                data: data.chart_data.values,
+                data: mode === 'cost' ? data.chart_data.costs : data.chart_data.values,
                 itemStyle: {
                     color: mode === 'cost' ? 'rgba(39, 174, 96, 0.85)' : '#3498db'
                 },
@@ -618,6 +622,17 @@ function displayResults(data, filterType) {
                     }
                 });
                 return html;
+            }
+        } : isYearTotals ? {
+            trigger: 'axis',
+            formatter: function(params) {
+                const param = params[0];
+                const year = data.chart_data.labels[param.dataIndex];
+                const consumption = data.chart_data.values[param.dataIndex];
+                const cost = data.chart_data.costs[param.dataIndex];
+                return `<strong>Année ${year}</strong><br/>` +
+                       `Consommation totale: <strong>${consumption.toFixed(0)} kWh</strong><br/>` +
+                       `Coût total: <strong>${cost.toFixed(2)} €</strong>`;
             }
         } : {
             trigger: 'axis',
@@ -675,8 +690,8 @@ function displayResults(data, filterType) {
     // Appliquer la configuration
     window.myChart.setOption(option);
     
-    // Gérer le changement du toggle switch (si comparaison)
-    if (isComparison) {
+    // Gérer le changement du toggle switch (si comparaison ou totaux annuels)
+    if (isComparison || isYearTotals) {
         const toggle = document.getElementById('displayModeToggle');
         if (toggle) {
             toggle.addEventListener('change', function() {
@@ -705,9 +720,17 @@ function displayResults(data, filterType) {
                     padding: [0, 0, 10, 0]
                 };
                 option.series = createSeries(displayMode);
-                option.title.text = displayMode === 'cost' 
-                    ? (filterType === 'month' ? 'Comparaison mensuelle (€)' : 'Comparaison annuelle (€)')
-                    : (filterType === 'month' ? 'Comparaison mensuelle (kWh)' : 'Comparaison annuelle (kWh)');
+                
+                // Mettre à jour le titre selon le type
+                if (isYearTotals) {
+                    option.title.text = displayMode === 'cost' 
+                        ? 'Consommation annuelle totale (€)' 
+                        : 'Consommation annuelle totale (kWh)';
+                } else {
+                    option.title.text = displayMode === 'cost' 
+                        ? (filterType === 'month' ? 'Comparaison mensuelle (€)' : 'Comparaison annuelle (€)')
+                        : (filterType === 'month' ? 'Comparaison mensuelle (kWh)' : 'Comparaison annuelle (kWh)');
+                }
                 window.myChart.setOption(option);
             });
         }

@@ -344,10 +344,14 @@ def get_filtered_data():
                 data_points += len(year_data['values'])
             
         elif filter_type == 'year':
-            # Comparaison de toutes les années disponibles (afficher toutes les années)
+            # Comparaison ANNUELLE : une barre par année avec le TOTAL de chaque année
             query = '''
-                SELECT DISTINCT substr(year_month, 1, 4) as year
+                SELECT 
+                    substr(year_month, 1, 4) as year,
+                    SUM(consumption_kwh) as total_consumption,
+                    SUM(cost_euro) as total_cost
                 FROM tarif_mois
+                GROUP BY substr(year_month, 1, 4)
                 ORDER BY year
             '''
             df_years = pd.read_sql_query(query, conn)
@@ -356,61 +360,18 @@ def get_filtered_data():
                 conn.close()
                 return jsonify({'error': 'Aucune donnée disponible'}), 404
             
-            # Récupérer les données pour chaque année
-            all_years_data = {}
-            for year_row in df_years.itertuples():
-                year = year_row.year
-                query_year = '''
-                    SELECT year_month, consumption_kwh, cost_euro
-                    FROM tarif_mois
-                    WHERE year_month LIKE ?
-                    ORDER BY year_month
-                '''
-                df_year = pd.read_sql_query(query_year, conn, params=[f"{year}%"])
-                
-                if len(df_year) > 0:
-                    df_year['month'] = df_year['year_month'].str[-2:].astype(int)
-                    df_year = df_year.sort_values('month')
-                    
-                    all_years_data[year] = {
-                        'months': df_year['month'].tolist(),
-                        'values': df_year['consumption_kwh'].tolist(),
-                        'costs': df_year['cost_euro'].tolist()
-                    }
-            
-            # Préparer les données multi-séries
+            # Préparer les données : graphique simple avec une barre par année
             chart_data = {
-                'type': 'year_comparison',
-                'selected_year': datetime.now().year,  # Année courante comme référence
-                'labels': list(range(1, 13)),  # Mois 1 à 12
-                'series': []
+                'type': 'year_totals',  # Nouveau type pour graphique annuel simple
+                'labels': df_years['year'].tolist(),
+                'values': df_years['total_consumption'].tolist(),
+                'costs': df_years['total_cost'].tolist()
             }
             
-            # Créer une série par année
-            for year in sorted(all_years_data.keys(), reverse=True):
-                data = all_years_data[year]
-                # Créer un tableau avec None pour les mois manquants
-                values_by_month = [None] * 12
-                costs_by_month = [None] * 12
-                
-                for i, month in enumerate(data['months']):
-                    values_by_month[month - 1] = data['values'][i]
-                    costs_by_month[month - 1] = data['costs'][i]
-                
-                chart_data['series'].append({
-                    'year': year,
-                    'values': values_by_month,
-                    'costs': costs_by_month
-                })
-            
-            # Stats globales : SOMME DE TOUTES LES ANNÉES
-            total_consumption = 0
-            total_cost = 0
-            data_points = 0
-            for year_data in all_years_data.values():
-                total_consumption += sum([v for v in year_data['values'] if v is not None])
-                total_cost += sum([c for c in year_data['costs'] if c is not None])
-                data_points += len([v for v in year_data['values'] if v is not None])
+            # Stats globales : somme de toutes les années
+            total_consumption = df_years['total_consumption'].sum()
+            total_cost = df_years['total_cost'].sum()
+            data_points = len(df_years)
         
         conn.close()
         
