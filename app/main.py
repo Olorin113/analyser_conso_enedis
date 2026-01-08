@@ -344,10 +344,83 @@ def get_filtered_data():
                 data_points += len(year_data['values'])
             
         elif filter_type == 'year':
-            # Comparaison ANNUELLE : une barre par année avec le TOTAL de chaque année
-            query = '''
-                SELECT 
-                    substr(year_month, 1, 4) as year,
+            # Comparaison ANNUELLE : deux modes possibles
+            # 1. Si 'view_mode' == 'months' : graphique des 12 mois comparés entre années
+            # 2. Sinon : totaux annuels (une barre par année)
+            
+            view_mode = filters.get('view_mode', 'totals')
+            
+            if view_mode == 'months':
+                # Afficher les 12 mois avec une série par année
+                query_years = '''
+                    SELECT DISTINCT substr(year_month, 1, 4) as year
+                    FROM tarif_mois
+                    ORDER BY year DESC
+                '''
+                df_years = pd.read_sql_query(query, conn)
+                
+                if len(df_years) == 0:
+                    conn.close()
+                    return jsonify({'error': 'Aucune donnée disponible'}), 404
+                
+                # Récupérer les données mois par mois pour chaque année
+                all_years_data = {}
+                current_year = datetime.now().year
+                
+                for year in df_years['year'].tolist():
+                    query = '''
+                        SELECT 
+                            CAST(substr(year_month, 6, 2) AS INTEGER) as month,
+                            SUM(consumption_kwh) as total_consumption,
+                            SUM(cost_euro) as total_cost
+                        FROM tarif_mois
+                        WHERE substr(year_month, 1, 4) = ?
+                        GROUP BY month
+                        ORDER BY month
+                    '''
+                    df_year = pd.read_sql_query(query, conn, params=[year])
+                    
+                    if len(df_year) > 0:
+                        # Créer un tableau de 12 mois (avec None pour les mois manquants)
+                        values_by_month = [None] * 12
+                        costs_by_month = [None] * 12
+                        
+                        for _, row in df_year.iterrows():
+                            month_idx = int(row['month']) - 1
+                            values_by_month[month_idx] = row['total_consumption']
+                            costs_by_month[month_idx] = row['total_cost']
+                        
+                        all_years_data[year] = {
+                            'values': values_by_month,
+                            'costs': costs_by_month
+                        }
+                
+                # Préparer les données pour le graphique multi-séries
+                chart_data = {
+                    'type': 'year_months_comparison',
+                    'selected_year': str(current_year),
+                    'labels': list(range(1, 13)),  # Mois 1 à 12
+                    'series': []
+                }
+                
+                # Créer une série par année
+                for year in sorted(all_years_data.keys(), reverse=True):
+                    data = all_years_data[year]
+                    chart_data['series'].append({
+                        'year': year,
+                        'values': data['values'],
+                        'costs': data['costs']
+                    })
+                
+                # Stats globales
+                total_consumption = sum([sum([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
+                total_cost = sum([sum([c for c in data['costs'] if c is not None]) for data in all_years_data.values()])
+                data_points = sum([len([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
+            else:
+                # Mode totaux annuels (code existant)
+                query = '''
+                    SELECT 
+                        substr(year_month, 1, 4) as year,
                     SUM(consumption_kwh) as total_consumption,
                     SUM(cost_euro) as total_cost
                 FROM tarif_mois
