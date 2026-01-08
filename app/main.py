@@ -124,12 +124,17 @@ def configure():
         
         # Sauvegarder les contrats en base
         if 'contracts' in config:
-            db.save_contracts(config['contracts'])
+            changed_periods = db.save_contracts(config['contracts'])
+            
+            # Stocker les périodes modifiées pour le recalcul
+            app.config['CHANGED_PERIODS'] = changed_periods
+            
             # Déclencher le recalcul des tarifs en arrière-plan
             return jsonify({
                 'success': True,
                 'message': 'Configuration enregistrée, recalcul des tarifs en cours...',
-                'recalculate': True
+                'recalculate': True,
+                'changed_periods_count': len(changed_periods)
             })
         
         return jsonify({
@@ -142,12 +147,18 @@ def configure():
 
 @app.route('/api/recalculate_tarifs', methods=['GET', 'POST'])
 def recalculate_tarifs():
-    """Recalculer tous les tarifs (streaming avec progression)"""
+    """Recalculer les tarifs pour les périodes modifiées (streaming avec progression)"""
     try:
+        # Récupérer les périodes modifiées
+        changed_periods = app.config.get('CHANGED_PERIODS', None)
+        
         def generate():
-            for progress, total in db.recalculate_all_tarifs():
+            for progress, total in db.recalculate_all_tarifs(changed_periods):
                 yield f"data: {json.dumps({'progress': progress, 'total': total})}\n\n"
             yield f"data: {json.dumps({'done': True})}\n\n"
+            
+            # Nettoyer après recalcul
+            app.config.pop('CHANGED_PERIODS', None)
         
         return app.response_class(generate(), mimetype='text/event-stream')
     except Exception as e:

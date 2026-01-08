@@ -180,24 +180,117 @@ function displayResults(data, filterType) {
         }
     }
     
-    // Formater les labels selon la granularité
-    let formattedLabels = data.chart_data.labels.map((label, idx) => {
-        if (filterType === 'day') {
-            // Heure : "14h" ou "14:30"
-            const date = new Date(label);
-            return date.getHours() + 'h';
-        } else if (filterType === 'month') {
-            // Jour : "01", "02", "15", "31"
-            return label.split('-')[2] || label;
-        } else if (filterType === 'year') {
-            // Mois : "Jan", "Fév", "Mar"
-            const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
-            const month = label.split('-')[1];
-            return monthNames[parseInt(month) - 1] || label;
-        } else {
-            return label;
-        }
-    });
+    // Configuration de l'axe X selon la granularité
+    let xAxisConfig;
+    
+    if (filterType === 'day') {
+        // Pour un jour : afficher "1h" au-dessus des 4 barres de 15min
+        xAxisConfig = {
+            type: 'category',
+            data: data.chart_data.labels,
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 40,
+            axisLabel: {
+                formatter: function(value, idx) {
+                    const date = new Date(value);
+                    const hour = date.getHours();
+                    const minutes = date.getMinutes();
+                    const day = date.getDate();
+                    const month = date.getMonth() + 1;
+                    const year = date.getFullYear();
+                    
+                    // Afficher l'heure uniquement sur la 1ère barre de l'heure (xx:00)
+                    if (minutes === 0) {
+                        return `{hour|${hour}h}\n{date|${day}/${month}/${year}}`;
+                    }
+                    return '';
+                },
+                rich: {
+                    hour: { fontSize: 11, color: '#333', fontWeight: 'bold' },
+                    date: { fontSize: 9, color: '#666', padding: [4, 0, 0, 0] }
+                },
+                interval: 0,
+                rotate: 0
+            }
+        };
+    } else if (filterType === 'month') {
+        // Pour un mois : afficher jour
+        xAxisConfig = {
+            type: 'category',
+            data: data.chart_data.labels.map(label => label.split('-')[2] || label),
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 30,
+            axisLabel: {
+                rotate: 45,
+                interval: 0,
+                fontSize: 11
+            }
+        };
+    } else if (filterType === 'year') {
+        // Pour une année : afficher mois
+        const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+        xAxisConfig = {
+            type: 'category',
+            data: data.chart_data.labels.map(label => {
+                const month = label.split('-')[1];
+                return monthNames[parseInt(month) - 1] || label;
+            }),
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 30,
+            axisLabel: {
+                rotate: 45,
+                interval: 0,
+                fontSize: 11
+            }
+        };
+    } else if (filterType === 'range' && data.stats.data_points > 50) {
+        // Pour plages longues : affichage multi-niveaux
+        xAxisConfig = {
+            type: 'time',
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 40,
+            axisLabel: {
+                formatter: function(value) {
+                    const date = new Date(value);
+                    const hour = date.getHours();
+                    const day = date.getDate();
+                    const month = date.getMonth() + 1;
+                    
+                    if (hour === 0 || hour === 12) {
+                        return `{hour|${hour}h}\n{day|${day}}\n{month|${month.toString().padStart(2, '0')}}`;
+                    }
+                    return '';
+                },
+                rich: {
+                    hour: { fontSize: 10, color: '#333' },
+                    day: { fontSize: 9, color: '#666', padding: [2, 0, 0, 0] },
+                    month: { fontSize: 8, color: '#999', padding: [2, 0, 0, 0] }
+                },
+                interval: 0
+            }
+        };
+    } else {
+        // Pour plages courtes : heures
+        xAxisConfig = {
+            type: 'category',
+            data: data.chart_data.labels.map(label => {
+                const date = new Date(label);
+                return date.getHours() + 'h';
+            }),
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 30,
+            axisLabel: {
+                rotate: 45,
+                interval: 0,
+                fontSize: 11
+            }
+        };
+    }
     
     // GRAPHIQUE avec Apache ECharts
     const chartsResults = document.getElementById('chartsResults');
@@ -257,18 +350,7 @@ function displayResults(data, filterType) {
             top: showPriceLabels ? '20%' : '15%',
             containLabel: true
         },
-        xAxis: {
-            type: 'category',
-            data: formattedLabels,
-            name: xAxisLabel,
-            nameLocation: 'middle',
-            nameGap: 30,
-            axisLabel: {
-                rotate: 45,
-                interval: 0,
-                fontSize: 11
-            }
-        },
+        xAxis: xAxisConfig,
         yAxis: {
             type: 'value',
             name: 'kWh',

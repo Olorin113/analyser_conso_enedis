@@ -132,8 +132,10 @@ class Database:
                 ))
                 if cursor.rowcount > 0:
                     inserted += 1
-                    # Calculer et stocker les tarifs
-                    self._update_tarifs_for_measurement(cursor, row['datetime'], float(row['consumption_kwh']), contracts)
+                    # Calculer tarifs UNIQUEMENT pour 0 et 30 minutes
+                    dt = row['datetime']
+                    if dt.minute in [0, 30]:
+                        self._update_tarifs_for_measurement(cursor, row['datetime'], float(row['consumption_kwh']), contracts)
                 else:
                     skipped += 1
             except Exception as e:
@@ -224,9 +226,31 @@ class Database:
         return None
     
     def save_contracts(self, contracts):
-        """Sauvegarder les contrats dans la base"""
+        """Sauvegarder les contrats dans la base et retourner les périodes modifiées"""
         conn = self.get_connection()
         cursor = conn.cursor()
+        
+        # Récupérer les anciens contrats pour comparaison
+        cursor.execute('SELECT * FROM contracts ORDER BY start_date')
+        old_contracts_rows = cursor.fetchall()
+        
+        old_contracts = []
+        for row in old_contracts_rows:
+            old_contracts.append({
+                'id': row[0],
+                'provider': row[1],
+                'start_date': row[2],
+                'end_date': row[3],
+                'has_hphc': bool(row[4]),
+                'price_normal': row[5],
+                'price_hp': row[6],
+                'price_hc': row[7],
+                'subscription_price': row[8],
+                'hc_periods': json.loads(row[9]) if row[9] else []
+            })
+        
+        # Détecter les périodes modifiées
+        changed_periods = self._detect_contract_changes(old_contracts, contracts)
         
         # Supprimer les anciens contrats
         cursor.execute('DELETE FROM contracts')
@@ -248,6 +272,46 @@ class Database:
                 contract.get('price_hc', 0),
                 contract.get('subscription_price', 0),
                 json.dumps(contract.get('hc_periods', []))
+            ))
+        
+        conn.commit()
+        conn.close()
+        
+        return changed_periods
+    
+    def _detect_contract_changes(self, old_contracts, new_contracts):
+        """Détecter les périodes de contrats qui ont changé (prix, dates, tarification)"""
+        changed_periods = []
+        
+        # Créer signature SANS le nom du provider (on s'en fout du nom)
+        def contract_signature(c):
+            return (
+                c['start_date'], c['end_date'],
+                c['has_hphc'], 
+                c.get('price_normal'), 
+                c.get('price_hp'),
+                c.get('price_hc'), 
+                c.get('subscription_price'),
+                json.dumps(sorted(c.get('hc_periods', [])))  # sorted pour comparer indépendamment de l'ordre
+            )
+        
+        # Mapper par période (start_date, end_date) pour comparer
+        old_by_period = {(c['start_date'], c['end_date']): contract_signature(c) for c in old_contracts}
+        new_by_period = {(c['start_date'], c['end_date']): contract_signature(c) for c in new_contracts}
+        
+        # Vérifier les contrats nouveaux ou modifiés
+        for period, sig in new_by_period.items():
+            if period not in old_by_period or old_by_period[period] != sig:
+                # Nouveau contrat ou contrat modifié
+                changed_periods.append(period)
+        
+        # Vérifier les contrats supprimés
+        for period in old_by_period:
+            if period not in new_by_period:
+                # Contrat supprimé
+                changed_periods.append(period)
+        
+        return changed_periods
             ))
         
         conn.commit()
@@ -491,8 +555,8 @@ class Database:
             VALUES (?, ?, ?)
         ''', (year_month, month_sum[0], month_sum[1]))
     
-    def recalculate_all_tarifs(self):
-        """Recalculer tous les tarifs depuis les measurements (lors changement contrats)"""
+    def recalculate_all_tarifs(self, changed_periods=None):
+        """Recalculer les tarifs pour les périodes modifiées uniquement"""
         # Charger les contrats AVANT d'ouvrir la connexion pour éviter le lock
         contracts = self.load_contracts()
         if not contracts:
@@ -502,16 +566,48 @@ class Database:
         conn = self.get_connection()
         cursor = conn.cursor()
         
-        # Vider les tables de tarifs
-        cursor.execute('DELETE FROM tarif_heures')
-        cursor.execute('DELETE FROM tarif_jour')
-        cursor.execute('DELETE FROM tarif_mois')
-        
-        # Récupérer toutes les mesures
-        cursor.execute('SELECT datetime, consumption_kwh FROM measurements ORDER BY datetime')
-        measurements = cursor.fetchall()
+        # Si aucune période spécifiée, tout recalculer
+        if not changed_periods:
+            cursor.execute('DELETE FROM tarif_heures')
+            cursor.execute('DELETE FROM tarif_jour')
+            cursor.execute('DELETE FROM tarif_mois')
+            
+            # Récupérer UNIQUEMENT les mesures à 0 et 30 minutes
+            cursor.execute('''
+                SELECT datetime, consumption_kwh 
+                FROM measurements 
+                WHERE CAST(strftime('%M', datetime) AS INTEGER) IN (0, 30)
+                ORDER BY datetime
+            ''')
+            measurements = cursor.fetchall()
+        else:
+            # Supprimer uniquement les tarifs des périodes modifiées
+            for start_date, end_date in changed_periods:
+                cursor.execute('DELETE FROM tarif_heures WHERE date(datetime) BETWEEN ? AND ?', (start_date, end_date))
+                cursor.execute('DELETE FROM tarif_jour WHERE date BETWEEN ? AND ?', (start_date, end_date))
+                # Pour tarif_mois, extraire année-mois
+                start_ym = start_date[:7]
+                end_ym = end_date[:7]
+                cursor.execute('DELETE FROM tarif_mois WHERE year_month BETWEEN ? AND ?', (start_ym, end_ym))
+            
+            # Récupérer seulement les mesures des périodes modifiées (0 et 30 minutes uniquement)
+            measurements = []
+            for start_date, end_date in changed_periods:
+                cursor.execute('''
+                    SELECT datetime, consumption_kwh 
+                    FROM measurements 
+                    WHERE date(datetime) BETWEEN ? AND ?
+                    AND CAST(strftime('%M', datetime) AS INTEGER) IN (0, 30)
+                    ORDER BY datetime
+                ''', (start_date, end_date))
+                measurements.extend(cursor.fetchall())
         
         total = len(measurements)
+        if total == 0:
+            conn.close()
+            yield (0, 0)
+            return
+        
         for i, (dt_str, consumption) in enumerate(measurements):
             dt = datetime.fromisoformat(dt_str)
             self._update_tarifs_for_measurement(cursor, dt, consumption, contracts)
