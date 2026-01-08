@@ -2,7 +2,7 @@
 const filterType = document.getElementById('filterType');
 const rangeFilter = document.getElementById('rangeFilter');
 const yearFilter = document.getElementById('yearFilter');
-const monthFilter = document.getElementById('monthFilter');
+// const monthFilter = document.getElementById('monthFilter');
 const dayFilter = document.getElementById('dayFilter');
 const analyzeBtn = document.getElementById('analyzeBtn');
 const resultsSection = document.getElementById('resultsSection');
@@ -12,7 +12,7 @@ filterType.addEventListener('change', (e) => {
     // Cacher tous les filtres
     rangeFilter.classList.add('hidden');
     yearFilter.classList.add('hidden');
-    monthFilter.classList.add('hidden');
+    // monthFilter.classList.add('hidden');
     dayFilter.classList.add('hidden');
     
     // Afficher le filtre sélectionné
@@ -24,7 +24,7 @@ filterType.addEventListener('change', (e) => {
             yearFilter.classList.remove('hidden');
             break;
         case 'month':
-            monthFilter.classList.remove('hidden');
+            // monthFilter.classList.remove('hidden');
             break;
         case 'day':
             dayFilter.classList.remove('hidden');
@@ -105,8 +105,7 @@ analyzeBtn.addEventListener('click', () => {
             // Plus de sélection d'année, toutes les années seront comparées
             break;
         case 'month':
-            // Plus de sélection d'année, seulement le mois
-            filters.month = parseInt(document.getElementById('monthSelect').value);
+            // Plus de sélection d'année, seulement le mois (filtre supprimé)
             break;
         case 'day':
             const dayValue = document.getElementById('daySelect').value;
@@ -140,12 +139,12 @@ analyzeBtn.addEventListener('click', () => {
         }
         
         analyzeBtn.disabled = false;
-        analyzeBtn.innerHTML = '🔍 Analyser cette période';
+        analyzeBtn.innerHTML = '🔍 Analyser';
     })
     .catch(error => {
         alert('❌ Erreur: ' + error.message);
         analyzeBtn.disabled = false;
-        analyzeBtn.innerHTML = '🔍 Analyser cette période';
+        analyzeBtn.innerHTML = '🔍 Analyser';
     });
 });
 
@@ -202,141 +201,71 @@ function displayResults(data, filterType) {
     let xAxisConfig;
     
     if (filterType === 'hour') {
-        // Pour un jour : afficher "1h" au-dessus des 4 barres de 15min
+        // Afficher uniquement les labels d'heure (1 à 23)
+        xAxisConfig = {
+            type: 'category',
+            data: data.chart_data.labels.map((label, idx) => idx + 1),
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 40,
+            axisLabel: {
+                formatter: function(value) {
+                    return value;
+                },
+                interval: 0,
+                rotate: 0,
+                fontSize: 11
+            }
+        };
+    } else if (filterType === 'day') {
+        // Comparaison multi-années du mois : toujours en mode comparaison
+        xAxisLabel = 'Jour';
+        seriesLabel = 'Comparaison Journalière';
         xAxisConfig = {
             type: 'category',
             data: data.chart_data.labels,
             name: xAxisLabel,
             nameLocation: 'middle',
-            nameGap: 40,
+            nameGap: 30,
             axisLabel: {
-                formatter: function(value, idx) {
-                    const date = new Date(value);
-                    const hour = date.getHours();
-                    const minutes = date.getMinutes();
-                    const day = date.getDate();
-                    const month = date.getMonth() + 1;
-                    
-                    // Afficher l'heure uniquement sur la 1ère barre de l'heure (xx:00)
-                    if (minutes === 0) {
-                        return `{hour|${hour}h}\n{date|${day}/${month}}`;
-                    }
-                    return '';
-                },
-                rich: {
-                    hour: { fontSize: 11, color: '#333', fontWeight: 'bold' },
-                    date: { fontSize: 9, color: '#666', padding: [4, 0, 0, 0] }
-                },
                 interval: 0,
-                rotate: 0
+                fontSize: 11
             }
         };
-    } else if (filterType === 'day') {
-        // Comparaison multi-années du mois : toujours en mode comparaison
-        if (data.chart_data.type === 'days_comparison') {
-            xAxisLabel = 'Jour';
-            seriesLabel = 'Comparaison Journalière';
-            xAxisConfig = {
-                type: 'category',
-                data: data.chart_data.labels,
-                name: xAxisLabel,
-                nameLocation: 'middle',
-                nameGap: 30,
-                axisLabel: {
-                    interval: 0,
-                    fontSize: 11
-                }
-            };
-        } else {
-            // Cas simple (ne devrait plus arriver)
-            xAxisConfig = {
-                type: 'category',
-                data: data.chart_data.labels.map(label => label.split('-')[2] || label),
-                name: xAxisLabel,
-                nameLocation: 'middle',
-                nameGap: 30,
-                axisLabel: {
-                    rotate: 45,
-                    interval: 0,
-                    fontSize: 11
-                }
-            };
-        }
     } else if (filterType === 'month') {
-        // Comparaison multi-années : toutes les années
-        if (data.chart_data.type === 'month_comparison') {
-            xAxisLabel = 'Jour';
-            seriesLabel = 'Comparaison journalière';
-            const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
-            xAxisConfig = {
-                type: 'category',
-                data: data.chart_data.labels,  // Jours 1-31
-                name: xAxisLabel,
-                nameLocation: 'middle',
-                nameGap: 30,
-                axisLabel: {
-                    interval: 0,
-                    fontSize: 11
-                }
-            };
-        } else {
-            // Cas simple (ne devrait plus arriver)
-            const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
-            xAxisConfig = {
-                type: 'category',
-                data: data.chart_data.labels.map(label => {
-                    const month = label.split('-')[1];
-                    return monthNames[parseInt(month) - 1] || label;
-                }),
-                name: xAxisLabel,
-                nameLocation: 'middle',
-                nameGap: 30,
-                axisLabel: {
-                    rotate: 45,
-                    interval: 0,
-                    fontSize: 11
-                }
-            };
-        }
+        // Afficher les 12 mois pour toutes les années
+        xAxisLabel = 'Mois';
+        seriesLabel = 'Comparaison mensuelle';
+        const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+        xAxisConfig = {
+            type: 'category',
+            data: monthNames,
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 30,
+            axisLabel: {
+                rotate: 45,
+                interval: 0,
+                fontSize: 11
+            }
+        };
     } else if (filterType === 'year') {
-        // Deux types possibles :
-        // 1. year_months_comparison : 12 mois comparés entre années
-        // 2. year_totals : totaux annuels
-        if (data.chart_data.type === 'year_months_comparison') {
-            xAxisLabel = 'Mois';
-            seriesLabel = 'Comparaison mensuelle';
-            const monthNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
-            xAxisConfig = {
-                type: 'category',
-                data: monthNames,
-                name: xAxisLabel,
-                nameLocation: 'middle',
-                nameGap: 30,
-                axisLabel: {
-                    rotate: 45,
-                    interval: 0,
-                    fontSize: 11
-                }
-            };
-        } else {
-            // Totaux annuels : une barre par année
-            xAxisLabel = 'Année';
-            seriesLabel = 'Consommation annuelle totale (kWh)';
-            xAxisConfig = {
-                type: 'category',
-                data: data.chart_data.labels,  // Les années : 2022, 2023, 2024...
-                name: xAxisLabel,
-                nameLocation: 'middle',
-                nameGap: 30,
-                axisLabel: {
-                    rotate: 0,
-                    interval: 0,
-                    fontSize: 12,
-                    fontWeight: 'bold'
-                }
-            };
-        }
-        
+        // Totaux annuels : une barre par année
+        xAxisLabel = 'Année';
+        seriesLabel = 'Consommation annuelle (kWh)';
+        xAxisConfig = {
+            type: 'category',
+            data: data.chart_data.labels,  // Les années : 2022, 2023, 2024...
+            name: xAxisLabel,
+            nameLocation: 'middle',
+            nameGap: 30,
+            axisLabel: {
+                rotate: 0,
+                interval: 0,
+                fontSize: 12,
+                fontWeight: 'bold'
+            }
+        };
     } else if (filterType === 'range' && data.stats.data_points > 50) {
         // Pour plages longues : affichage multi-niveaux
         xAxisConfig = {
@@ -746,8 +675,8 @@ function displayResults(data, filterType) {
                 // Mettre à jour le titre selon le type
                 if (isYearTotals) {
                     option.title.text = displayMode === 'cost' 
-                        ? 'Consommation annuelle totale (€)' 
-                        : 'Consommation annuelle totale (kWh)';
+                        ? 'Consommation annuelle (€)' 
+                        : 'Consommation annuelle (kWh)';
                 } else if (data.chart_data.type === 'year_months_comparison') {
                     option.title.text = displayMode === 'cost' 
                         ? 'Comparaison mensuelle (€)' 
@@ -767,80 +696,5 @@ function displayResults(data, filterType) {
         if (window.myChart) {
             window.myChart.resize();
         }
-    });
-    
-    // Générer l'analyse textuelle pour la comparaison mensuelle
-    if (isComparison && filterType === 'month') {
-        generateMonthAnalysis(data);
-    }
-}
-
-function generateMonthAnalysis(data) {
-    const series = data.chart_data.series;
-    if (!series || series.length === 0) return;
-    
-    // Créer le conteneur d'analyse
-    let analysisContainer = document.getElementById('analysisContainer');
-    if (!analysisContainer) {
-        analysisContainer = document.createElement('div');
-        analysisContainer.id = 'analysisContainer';
-        analysisContainer.className = 'card';
-        analysisContainer.style.marginTop = '20px';
-        document.getElementById('chartsResults').appendChild(analysisContainer);
-    }
-    
-    let html = '<h3>📝 Analyse du mois</h3><div style="line-height: 1.8;">';
-    
-    // Calculer les totaux par année
-    const yearData = series.map(s => ({
-        year: s.year,
-        totalKwh: s.values.reduce((acc, val) => acc + (val || 0), 0),
-        totalCost: s.costs.reduce((acc, val) => acc + (val || 0), 0),
-        avgKwh: s.values.reduce((acc, val) => acc + (val || 0), 0) / s.values.filter(v => v != null).length
-    })).sort((a, b) => parseInt(a.year) - parseInt(b.year));
-    
-    const monthNames = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 
-                        'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
-    const monthNum = parseInt(data.chart_data.month);
-    const monthName = monthNames[monthNum - 1];
-    
-    html += `<p><strong>📅 Mois analysé :</strong> ${monthName}</p>`;
-    html += '<p><strong>📊 Totaux par année :</strong></p><ul>';
-    
-    yearData.forEach(yt => {
-        html += `<li><strong>${yt.year}</strong> : ${yt.totalKwh.toFixed(0)} kWh • ${yt.totalCost.toFixed(2)} € (moy. ${yt.avgKwh.toFixed(1)} kWh/jour)</li>`;
-    });
-    html += '</ul>';
-    
-    // Évolution
-    if (yearData.length >= 2) {
-        const latest = yearData[yearData.length - 1];
-        const previous = yearData[yearData.length - 2];
-        const diffKwh = latest.totalKwh - previous.totalKwh;
-        const diffPercent = ((diffKwh / previous.totalKwh) * 100).toFixed(1);
-        const diffCost = latest.totalCost - previous.totalCost;
-        
-        html += '<p><strong>📈 Évolution :</strong></p>';
-        if (diffKwh > 0) {
-            html += `<p style="color: #e74c3c;">⚠️ En ${latest.year}, +${Math.abs(diffKwh).toFixed(0)} kWh vs ${previous.year} (+${diffPercent}%), soit +${Math.abs(diffCost).toFixed(2)} €</p>`;
-        } else if (diffKwh < 0) {
-            html += `<p style="color: #27ae60;">✅ En ${latest.year}, -${Math.abs(diffKwh).toFixed(0)} kWh vs ${previous.year} (${diffPercent}%), économie de ${Math.abs(diffCost).toFixed(2)} €</p>`;
-        } else {
-            html += `<p>➡️ Consommation stable entre ${previous.year} et ${latest.year}</p>`;
-        }
-    }
-    
-    // Meilleure et pire année
-    const best = yearData.reduce((min, yt) => yt.totalKwh < min.totalKwh ? yt : min);
-    const worst = yearData.reduce((max, yt) => yt.totalKwh > max.totalKwh ? yt : max);
-    
-    if (best.year !== worst.year) {
-        html += `<p><strong>🏆 Meilleure :</strong> ${best.year} (${best.totalKwh.toFixed(0)} kWh)</p>`;
-        html += `<p><strong>📉 Pire :</strong> ${worst.year} (${worst.totalKwh.toFixed(0)} kWh)</p>`;
-        const savings = worst.totalKwh - best.totalKwh;
-        html += `<p style="color: #f39c12;">💡 Potentiel : ${savings.toFixed(0)} kWh (${(worst.totalCost - best.totalCost).toFixed(2)} €)</p>`;
-    }
-    
-    html += '</div>';
-    analysisContainer.innerHTML = html;
+    });   
 }

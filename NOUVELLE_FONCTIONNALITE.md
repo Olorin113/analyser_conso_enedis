@@ -33,7 +33,7 @@
 2. **Analyse avancée** (cliquez sur "📊 Analyse Avancée")
    - Choisissez votre type de filtre
    - Sélectionnez la période
-   - Cliquez sur "🔍 Analyser cette période"
+   - Cliquez sur "🔍 Analyser"
    - Visualisez les résultats !
 
 ### Utilisations suivantes

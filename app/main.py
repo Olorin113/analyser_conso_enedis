@@ -265,83 +265,57 @@ def get_filtered_data():
             data_points = int(len(df))
             
         elif filter_type == 'month':
-            # Récupérer le mois demandé pour TOUTES les années disponibles (comparaison multi-années)
-            selected_month = filters['month']
-            # Déterminer l'année courante comme année de référence (pour couleurs)
-            current_year = datetime.now().year
-            
-            # Récupérer toutes les années disponibles pour ce mois
+            # Comparer les 12 mois pour toutes les années (une série par année)
             query_years = '''
-                SELECT DISTINCT strftime('%Y', date) as year
-                FROM tarif_jour
-                WHERE CAST(strftime('%m', date) AS INTEGER) = ?
+                SELECT DISTINCT substr(year_month, 1, 4) as year
+                FROM tarif_mois
                 ORDER BY year DESC
             '''
-            df_years = pd.read_sql_query(query_years, conn, params=[selected_month])
-            
+            df_years = pd.read_sql_query(query_years, conn)
             if len(df_years) == 0:
                 conn.close()
-                return jsonify({'error': 'Aucune donnée pour ce mois'}), 404
-            
-            # Récupérer les données jour par jour pour chaque année
+                return jsonify({'error': 'Aucune donnée disponible'}), 404
             all_years_data = {}
+            current_year = datetime.now().year
             for year in df_years['year'].tolist():
-                year_month = f"{year}-{selected_month:02d}"
                 query = '''
-                    SELECT date, consumption_kwh, cost_euro
-                    FROM tarif_jour
-                    WHERE strftime('%Y-%m', date) = ?
-                    ORDER BY date
+                    SELECT 
+                        CAST(substr(year_month, 6, 2) AS INTEGER) as month,
+                        SUM(consumption_kwh) as total_consumption,
+                        SUM(cost_euro) as total_cost
+                    FROM tarif_mois
+                    WHERE substr(year_month, 1, 4) = ?
+                    GROUP BY month
+                    ORDER BY month
                 '''
-                df_year = pd.read_sql_query(query, conn, params=[year_month])
-                
+                df_year = pd.read_sql_query(query, conn, params=[year])
                 if len(df_year) > 0:
-                    df_year['date'] = pd.to_datetime(df_year['date'])
-                    df_year['day'] = df_year['date'].dt.day
-                    df_year = df_year.sort_values('day')
-                    
+                    values_by_month = [None] * 12
+                    costs_by_month = [None] * 12
+                    for _, row in df_year.iterrows():
+                        month_idx = int(row['month']) - 1
+                        values_by_month[month_idx] = row['total_consumption']
+                        costs_by_month[month_idx] = row['total_cost']
                     all_years_data[year] = {
-                        'days': df_year['day'].tolist(),
-                        'values': df_year['consumption_kwh'].tolist(),
-                        'costs': df_year['cost_euro'].tolist()
+                        'values': values_by_month,
+                        'costs': costs_by_month
                     }
-            
-            # Préparer les données pour le graphique multi-séries
-            # Labels = jours du mois (1 à 31)
-            max_day = max([max(data['days']) for data in all_years_data.values()])
             chart_data = {
-                'type': 'month_comparison',
-                'selected_year': current_year,  # Année courante comme référence
-                'selected_month': selected_month,
-                'labels': list(range(1, max_day + 1)),  # Jours 1 à 31
+                'type': 'year_months_comparison',
+                'selected_year': str(current_year),
+                'labels': list(range(1, 13)),  # Mois 1 à 12
                 'series': []
             }
-            
-            # Créer une série par année
             for year in sorted(all_years_data.keys(), reverse=True):
                 data = all_years_data[year]
-                # Créer un tableau avec None pour les jours manquants
-                values_by_day = [None] * max_day
-                costs_by_day = [None] * max_day
-                
-                for i, day in enumerate(data['days']):
-                    values_by_day[day - 1] = data['values'][i]
-                    costs_by_day[day - 1] = data['costs'][i]
-                
                 chart_data['series'].append({
                     'year': year,
-                    'values': values_by_day,
-                    'costs': costs_by_day
+                    'values': data['values'],
+                    'costs': data['costs']
                 })
-            
-            # Stats globales : SOMME DE TOUTES LES ANNÉES pour ce mois
-            total_consumption = 0
-            total_cost = 0
-            data_points = 0
-            for year_data in all_years_data.values():
-                total_consumption += sum(year_data['values'])
-                total_cost += sum(year_data['costs'])
-                data_points += len(year_data['values'])
+            total_consumption = sum([sum([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
+            total_cost = sum([sum([c for c in data['costs'] if c is not None]) for data in all_years_data.values()])
+            data_points = sum([len([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
             
         elif filter_type == 'year':
             # Comparaison ANNUELLE : deux modes possibles
