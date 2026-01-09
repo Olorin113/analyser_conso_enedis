@@ -766,7 +766,11 @@ function displayResults(data, filterType) {
     // Gérer le changement du toggle switch (si comparaison ou totaux annuels)
     const toggle = document.getElementById('displayModeToggle');
     if (toggle) {
-        toggle.addEventListener('change', function() {
+        // Supprimer les anciens listeners pour éviter les duplications
+        const newToggle = toggle.cloneNode(true);
+        toggle.parentNode.replaceChild(newToggle, toggle);
+        
+        newToggle.addEventListener('change', function() {
             displayMode = this.checked ? 'cost' : 'consumption';
             
             // Mettre à jour les labels (gras pour la sélection active)
@@ -811,10 +815,13 @@ function displayResults(data, filterType) {
         });
     }
     
-    // Rendre le graphique responsive
-    window.addEventListener('resize', function() {
-        if (window.myChart) {
-            window.myChart.resize();
-        }
-    });   
+    // Rendre le graphique responsive (avec debounce pour éviter les appels multiples)
+    if (!window.chartResizeHandler) {
+        window.chartResizeHandler = function() {
+            if (window.myChart) {
+                window.myChart.resize();
+            }
+        };
+        window.addEventListener('resize', window.chartResizeHandler);
+    }
 }

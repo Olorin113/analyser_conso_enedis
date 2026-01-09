@@ -58,6 +58,123 @@ if (fileInput) {
     });
 }
 
+// Variable pour le polling d'upload
+let uploadPollingInterval = null;
+
+// Fonction pour afficher le popup de notification
+function showUploadNotification(message, type = 'success') {
+    // Supprimer l'ancien popup si existant
+    const oldPopup = document.getElementById('uploadNotification');
+    if (oldPopup) oldPopup.remove();
+    
+    const popup = document.createElement('div');
+    popup.id = 'uploadNotification';
+    popup.style.cssText = `
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        padding: 20px 30px;
+        border-radius: 12px;
+        background: ${type === 'success' ? '#27ae60' : type === 'error' ? '#e74c3c' : '#3498db'};
+        color: white;
+        font-size: 16px;
+        box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        z-index: 10000;
+        animation: slideIn 0.3s ease-out;
+        max-width: 400px;
+    `;
+    popup.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 15px;">
+            <span style="font-size: 28px;">${type === 'success' ? '✅' : type === 'error' ? '❌' : '⏳'}</span>
+            <div>${message}</div>
+        </div>
+        <button onclick="this.parentElement.remove()" style="
+            position: absolute;
+            top: 5px;
+            right: 10px;
+            background: none;
+            border: none;
+            color: white;
+            font-size: 20px;
+            cursor: pointer;
+        ">×</button>
+    `;
+    
+    // Ajouter le style d'animation
+    if (!document.getElementById('popupAnimationStyle')) {
+        const style = document.createElement('style');
+        style.id = 'popupAnimationStyle';
+        style.textContent = `
+            @keyframes slideIn {
+                from { transform: translateX(100%); opacity: 0; }
+                to { transform: translateX(0); opacity: 1; }
+            }
+        `;
+        document.head.appendChild(style);
+    }
+    
+    document.body.appendChild(popup);
+    
+    // Auto-fermeture après 8 secondes pour success/error
+    if (type !== 'info') {
+        setTimeout(() => {
+            if (popup.parentElement) popup.remove();
+        }, 8000);
+    }
+    
+    return popup;
+}
+
+// Polling du statut d'upload
+function pollUploadStatus() {
+    fetch('/api/upload_status')
+        .then(response => response.json())
+        .then(status => {
+            if (status.status === 'processing') {
+                fileInfo.innerHTML = `
+                    <div class="spinner"></div>
+                    <p><strong>⏳ Traitement en cours...</strong></p>
+                    <p>${status.message}</p>
+                    <small>Vous pouvez naviguer ailleurs, vous serez notifié</small>
+                `;
+            } else if (status.status === 'done') {
+                clearInterval(uploadPollingInterval);
+                uploadPollingInterval = null;
+                
+                fileInfo.innerHTML = `
+                    <strong>✅ Import terminé!</strong><br>
+                    Fichier: ${status.filename}<br>
+                    <strong>${status.inserted}</strong> lignes insérées<br>
+                    ${status.skipped > 0 ? `<small>${status.skipped} doublons ignorés</small>` : ''}
+                `;
+                fileInfo.style.background = '#d4edda';
+                fileInfo.style.borderColor = '#c3e6cb';
+                fileInfo.style.color = '#155724';
+                
+                showUploadNotification(`
+                    <strong>Import terminé !</strong><br>
+                    📁 ${status.filename}<br>
+                    ✅ ${status.inserted} lignes insérées
+                    ${status.skipped > 0 ? `<br>⏭️ ${status.skipped} doublons ignorés` : ''}
+                `, 'success');
+                
+            } else if (status.status === 'error') {
+                clearInterval(uploadPollingInterval);
+                uploadPollingInterval = null;
+                
+                fileInfo.innerHTML = `<strong>❌ Erreur:</strong> ${status.message}`;
+                fileInfo.style.background = '#f8d7da';
+                fileInfo.style.borderColor = '#f5c6cb';
+                fileInfo.style.color = '#721c24';
+                
+                showUploadNotification(`Erreur: ${status.message}`, 'error');
+            }
+        })
+        .catch(err => {
+            console.error('Erreur polling:', err);
+        });
+}
+
 // Gestion du fichier
 function handleFile(file) {
     if (!file.name.endsWith('.csv')) {
@@ -79,12 +196,29 @@ function handleFile(file) {
     .then(data => {
         if (data.success) {
             uploadedFilename = data.filename;
-            fileInfo.innerHTML = `
-                <strong>✅ Fichier uploadé avec succès!</strong><br>
-                Nom: ${data.filename}<br>
-                Lignes: ${data.rows}
-            `;
-            analyzeBtn.disabled = false;
+            
+            if (data.async) {
+                // Mode asynchrone : lancer le polling
+                fileInfo.innerHTML = `
+                    <div class="spinner"></div>
+                    <p><strong>⏳ Traitement lancé en arrière-plan...</strong></p>
+                    <p>Fichier: ${data.filename}</p>
+                    <small>Vous pouvez naviguer ailleurs, vous serez notifié</small>
+                `;
+                
+                // Démarrer le polling toutes les 2 secondes
+                if (uploadPollingInterval) clearInterval(uploadPollingInterval);
+                uploadPollingInterval = setInterval(pollUploadStatus, 2000);
+                
+            } else {
+                // Mode synchrone (ancien comportement)
+                fileInfo.innerHTML = `
+                    <strong>✅ Fichier uploadé avec succès!</strong><br>
+                    Nom: ${data.filename}<br>
+                    Lignes: ${data.rows}<br>
+                    Insérées: ${data.inserted}
+                `;
+            }
         } else {
             fileInfo.innerHTML = `<strong>❌ Erreur:</strong> ${data.error}`;
             fileInfo.style.background = '#f8d7da';
@@ -486,7 +620,7 @@ if (saveConfigBtn) {
     });
 }
 
-// Fonction pour afficher la progression du recalcul
+// Fonction pour afficher la progression du recalcul (async avec polling)
 function showRecalculateProgress() {
     console.log('showRecalculateProgress() appelée');
     const progressDiv = document.createElement('div');
@@ -502,39 +636,76 @@ function showRecalculateProgress() {
         <div class="progress-bar" style="height: 30px; background: #e0e0e0; border-radius: 15px; overflow: hidden; margin: 15px 0;">
             <div id="recalcProgressBar" style="height: 100%; background: linear-gradient(90deg, #4CAF50, #2196F3); transition: width 0.3s; width: 0%;"></div>
         </div>
-        <small style="color: #666;">Cette opération peut prendre quelques secondes...</small>
+        <small style="color: #666;">Cette opération peut prendre quelques minutes...<br>Vous pouvez rafraîchir la page, le recalcul continuera en arrière-plan.</small>
     `;
     document.body.appendChild(progressDiv);
     console.log('Popup de progression créée');
     
-    const eventSource = new EventSource('/api/recalculate_tarifs');
-    console.log('EventSource créé');
+    // Lancer le recalcul
+    fetch('/api/recalculate_tarifs', { method: 'POST' })
+        .then(response => response.json())
+        .then(data => {
+            console.log('Recalcul lancé:', data);
+            // Commencer le polling du statut
+            pollRecalculateStatus();
+        })
+        .catch(error => {
+            console.error('Erreur lancement recalcul:', error);
+            document.getElementById('recalcProgressText').textContent = '❌ Erreur lors du lancement';
+            setTimeout(() => {
+                if (document.getElementById('recalculateProgressModal')) {
+                    document.body.removeChild(progressDiv);
+                }
+            }, 2000);
+        });
+}
+
+// Polling du statut de recalcul
+function pollRecalculateStatus() {
+    const progressDiv = document.getElementById('recalculateProgressModal');
     
-    eventSource.onmessage = function(event) {
-        console.log('Message reçu:', event.data);
-        const data = JSON.parse(event.data);
-        
-        if (data.done) {
-            console.log('Recalcul terminé');
-            document.getElementById('recalcProgressText').textContent = '✅ Terminé !';
-            document.getElementById('recalcProgressBar').style.width = '100%';
-            eventSource.close();
-            setTimeout(() => document.body.removeChild(progressDiv), 1500);
-        } else {
-            const percent = Math.round((data.progress / data.total) * 100);
-            console.log(`Progression: ${data.progress}/${data.total} (${percent}%)`);
-            document.getElementById('recalcProgressText').textContent = 
-                `Traitement: ${data.progress} / ${data.total} mesures (${percent}%)`;
-            document.getElementById('recalcProgressBar').style.width = percent + '%';
-        }
-    };
-    
-    eventSource.onerror = function(error) {
-        console.error('Erreur EventSource:', error);
-        document.getElementById('recalcProgressText').textContent = '❌ Erreur lors du recalcul';
-        eventSource.close();
-        setTimeout(() => document.body.removeChild(progressDiv), 2000);
-    };
+    fetch('/api/recalculate_tarifs/status')
+        .then(response => response.json())
+        .then(data => {
+            console.log('Statut recalcul:', data);
+            
+            const progressText = document.getElementById('recalcProgressText');
+            const progressBar = document.getElementById('recalcProgressBar');
+            
+            if (!progressText || !progressBar) return; // Modal fermée
+            
+            if (data.status === 'done') {
+                progressText.textContent = '✅ Terminé !';
+                progressBar.style.width = '100%';
+                setTimeout(() => {
+                    if (progressDiv && progressDiv.parentNode) {
+                        document.body.removeChild(progressDiv);
+                    }
+                }, 1500);
+            } else if (data.status === 'error') {
+                progressText.textContent = '❌ ' + data.message;
+                progressBar.style.background = '#f44336';
+                setTimeout(() => {
+                    if (progressDiv && progressDiv.parentNode) {
+                        document.body.removeChild(progressDiv);
+                    }
+                }, 3000);
+            } else if (data.status === 'processing') {
+                const percent = data.total > 0 ? Math.round((data.progress / data.total) * 100) : 0;
+                progressText.textContent = `Traitement: ${data.progress} / ${data.total} mesures (${percent}%)`;
+                progressBar.style.width = percent + '%';
+                // Continuer le polling
+                setTimeout(pollRecalculateStatus, 500);
+            } else {
+                // idle ou autre - continuer le polling
+                setTimeout(pollRecalculateStatus, 500);
+            }
+        })
+        .catch(error => {
+            console.error('Erreur polling statut:', error);
+            // Réessayer
+            setTimeout(pollRecalculateStatus, 1000);
+        });
 }
 
 // Analyse des données
@@ -853,7 +1024,18 @@ document.getElementById('fetchLinkyBtn')?.addEventListener('click', async () => 
                         btn.textContent = '📥 Récupérer les données';
                         setTimeout(() => window.location.reload(), 3000);
                     } else if (prog.status === 'error') {
-                        throw new Error(prog.message);
+                        linkyProgressBar.style.width = '100%';
+                        linkyProgressBar.style.background = '#e74c3c';
+                        const errorMsg = prog.error || prog.message || 'Erreur inconnue';
+                        linkyProgressText.innerHTML = `
+                            <strong style="color: #e74c3c;">❌ Erreur critique</strong><br>
+                            <small>${errorMsg}</small><br>
+                            <small style="color: #666; margin-top: 5px; display: block;">
+                                💡 Si l'IP est bloquée, utilisez l'import CSV manuel ou déployez sur un serveur avec IP résidentielle.
+                            </small>
+                        `;
+                        btn.disabled = false;
+                        btn.textContent = '📥 Récupérer les données';
                     }
                 }
             } catch (e) {

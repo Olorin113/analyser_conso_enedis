@@ -12,3 +12,5 @@ gunicorn
 
 # Requêtes HTTP (API Enedis)
 requests
+werkzeug
+python-dateutil

@@ -73,9 +73,8 @@ class ElectricityDataProcessor:
             if len(numeric_cols) > 0:
                 df['consumption_kwh'] = df[numeric_cols[0]]
         
-        # Conversion en kW (si nécessaire)
-        if df['consumption_kwh'].max() > 1000:
-            df['consumption_kwh'] = df['consumption_kwh'] / 1000
+        # NOTE: On garde les données brutes en Wh dans measurements
+        # La conversion Wh -> kWh est faite lors du calcul des tarifs dans database.py
         
         df = df.sort_values('datetime')
         df = df.dropna(subset=['consumption_kwh'])

@@ -109,42 +109,135 @@ class Database:
         conn.close()
     
     def insert_measurements(self, df, source_file='unknown'):
-        """Insérer des mesures depuis un DataFrame et calculer les tarifs"""
+        """Insérer des mesures depuis un DataFrame et recalculer les tarifs pour la plage - OPTIMISÉ"""
         conn = self.get_connection()
         cursor = conn.cursor()
         
-        inserted = 0
-        skipped = 0
+        # Optimisations SQLite pour insertion en masse
+        cursor.execute('PRAGMA synchronous = OFF')
+        cursor.execute('PRAGMA journal_mode = MEMORY')
+        cursor.execute('PRAGMA cache_size = 10000')
         
-        # Charger les contrats une seule fois
+        # 1. Récupérer la plage de dates du CSV
+        min_date = df['datetime'].min()
+        max_date = df['datetime'].max()
+        min_date_str = min_date.strftime('%Y-%m-%d')
+        max_date_str = max_date.strftime('%Y-%m-%d')
+        min_month = min_date.strftime('%Y-%m')
+        max_month = max_date.strftime('%Y-%m')
+        
+        print(f"[INSERT] Plage CSV: {min_date_str} -> {max_date_str}")
+        
+        # 2. Préparer les données pour insertion en batch (optimisé - évite iterrows)
+        # Utiliser strftime au lieu de isoformat() pour avoir le format avec espace (cohérent avec linky_api)
+        measurements_data = [
+            (dt.strftime('%Y-%m-%d %H:%M:%S'), float(val), source_file)
+            for dt, val in zip(df['datetime'], df['consumption_kwh'])
+        ]
+        
+        # 3. Insertion en batch avec INSERT OR IGNORE (évite les doublons)
+        cursor.executemany('''
+            INSERT OR IGNORE INTO measurements 
+            (datetime, consumption_kwh, source_file)
+            VALUES (?, ?, ?)
+        ''', measurements_data)
+        
+        inserted = cursor.rowcount if cursor.rowcount > 0 else len(measurements_data)
+        
+        # 4. SUPPRIMER les tarifs existants dans la plage de dates du CSV
+        print(f"[INSERT] Suppression des tarifs existants dans la plage...")
+        cursor.execute('''
+            DELETE FROM tarif_heures 
+            WHERE date(datetime) >= ? AND date(datetime) <= ?
+        ''', (min_date_str, max_date_str))
+        deleted_heures = cursor.rowcount
+        
+        cursor.execute('''
+            DELETE FROM tarif_jour 
+            WHERE date >= ? AND date <= ?
+        ''', (min_date_str, max_date_str))
+        deleted_jour = cursor.rowcount
+        
+        cursor.execute('''
+            DELETE FROM tarif_mois 
+            WHERE year_month >= ? AND year_month <= ?
+        ''', (min_month, max_month))
+        deleted_mois = cursor.rowcount
+        
+        print(f"[INSERT] Supprimé: {deleted_heures} heures, {deleted_jour} jours, {deleted_mois} mois")
+        
+        # 5. Charger les contrats
         contracts = self.load_contracts()
         
-        for _, row in df.iterrows():
-            try:
-                cursor.execute('''
-                    INSERT OR IGNORE INTO measurements 
-                    (datetime, consumption_kwh, source_file)
-                    VALUES (?, ?, ?)
-                ''', (
-                    row['datetime'].isoformat(),
-                    float(row['consumption_kwh']),
-                    source_file
-                ))
-                if cursor.rowcount > 0:
-                    inserted += 1
-                    # Calculer tarifs UNIQUEMENT pour 0 et 30 minutes
-                    dt = row['datetime']
-                    if dt.minute in [0, 30]:
-                        self._update_tarifs_for_measurement(cursor, row['datetime'], float(row['consumption_kwh']), contracts)
-                else:
-                    skipped += 1
-            except Exception as e:
-                print(f"Erreur insertion: {e}")
-                skipped += 1
+        # 6. Récupérer les mesures à minute 00 uniquement (1 par heure)
+        cursor.execute('''
+            SELECT datetime, consumption_kwh 
+            FROM measurements 
+            WHERE date(datetime) >= ? AND date(datetime) <= ?
+            AND CAST(strftime('%M', datetime) AS INTEGER) = 0
+            ORDER BY datetime
+        ''', (min_date_str, max_date_str))
+        
+        all_measurements = cursor.fetchall()
+        print(f"[INSERT] Recalcul des tarifs pour {len(all_measurements)} mesures...")
+        
+        # 7. Calculer et insérer les tarifs heures en batch
+        tarif_heures_data = []
+        affected_dates = set()
+        affected_months = set()
+        
+        for dt_iso, consumption_wh in all_measurements:
+            dt = pd.to_datetime(dt_iso)
+            contract = self._get_contract_for_datetime(dt, contracts)
+            if contract:
+                # Conversion Wh -> kWh pour le calcul du coût
+                consumption_kwh = float(consumption_wh) / 1000
+                cost = self._calculate_cost(dt, consumption_kwh, contract)
+                tarif_heures_data.append((dt_iso, consumption_kwh, cost, contract.get('id', 0)))
+                affected_dates.add(dt_iso[:10])
+                affected_months.add(dt_iso[:7])
+        
+        # Insertion batch tarif_heures
+        if tarif_heures_data:
+            cursor.executemany('''
+                INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro, contract_id)
+                VALUES (?, ?, ?, ?)
+            ''', tarif_heures_data)
+        
+        # 8. Recalculer les agrégations jour
+        for date_str in affected_dates:
+            cursor.execute('''
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                FROM tarif_heures WHERE date(datetime) = ?
+            ''', (date_str,))
+            day_sum = cursor.fetchone()
+            cursor.execute('''
+                INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro)
+                VALUES (?, ?, ?)
+            ''', (date_str, day_sum[0], day_sum[1]))
+        
+        # 9. Recalculer les agrégations mois
+        for year_month in affected_months:
+            cursor.execute('''
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                FROM tarif_jour WHERE strftime('%Y-%m', date) = ?
+            ''', (year_month,))
+            month_sum = cursor.fetchone()
+            cursor.execute('''
+                INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro)
+                VALUES (?, ?, ?)
+            ''', (year_month, month_sum[0], month_sum[1]))
         
         conn.commit()
+        
+        # Remettre les paramètres par défaut
+        cursor.execute('PRAGMA synchronous = NORMAL')
+        cursor.execute('PRAGMA journal_mode = DELETE')
+        
         conn.close()
         
+        skipped = len(measurements_data) - inserted
+        print(f"[INSERT] Terminé: {inserted} insérées, {skipped} doublons ignorés")
         return inserted, skipped
     
     def get_measurements(self, start_date=None, end_date=None):
@@ -529,11 +622,11 @@ class Database:
             cursor.execute('DELETE FROM tarif_jour')
             cursor.execute('DELETE FROM tarif_mois')
             
-            # Récupérer UNIQUEMENT les mesures à 0 et 30 minutes
+            # Récupérer UNIQUEMENT les mesures à minute 00
             cursor.execute('''
                 SELECT datetime, consumption_kwh 
                 FROM measurements 
-                WHERE CAST(strftime('%M', datetime) AS INTEGER) IN (0, 30)
+                WHERE CAST(strftime('%M', datetime) AS INTEGER) = 0
                 ORDER BY datetime
             ''')
             measurements = cursor.fetchall()
@@ -547,14 +640,14 @@ class Database:
                 end_ym = end_date[:7]
                 cursor.execute('DELETE FROM tarif_mois WHERE year_month BETWEEN ? AND ?', (start_ym, end_ym))
             
-            # Récupérer seulement les mesures des périodes modifiées (0 et 30 minutes uniquement)
+            # Récupérer seulement les mesures des périodes modifiées (minute 00 uniquement)
             measurements = []
             for start_date, end_date in changed_periods:
                 cursor.execute('''
                     SELECT datetime, consumption_kwh 
                     FROM measurements 
                     WHERE date(datetime) BETWEEN ? AND ?
-                    AND CAST(strftime('%M', datetime) AS INTEGER) IN (0, 30)
+                    AND CAST(strftime('%M', datetime) AS INTEGER) = 0
                     ORDER BY datetime
                 ''', (start_date, end_date))
                 measurements.extend(cursor.fetchall())
@@ -565,9 +658,14 @@ class Database:
             yield (0, 0)
             return
         
-        for i, (dt_str, consumption) in enumerate(measurements):
+        for i, (dt_str, consumption_wh) in enumerate(measurements):
+            # Ignorer les valeurs nulles ou vides
+            if consumption_wh is None or consumption_wh == '':
+                continue
             dt = datetime.fromisoformat(dt_str)
-            self._update_tarifs_for_measurement(cursor, dt, consumption, contracts)
+            # Conversion Wh -> kWh
+            consumption_kwh = float(consumption_wh) / 1000
+            self._update_tarifs_for_measurement(cursor, dt, consumption_kwh, contracts)
             
             # Yield progress every 100 rows
             if (i + 1) % 100 == 0:

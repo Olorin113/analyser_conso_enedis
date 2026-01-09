@@ -9,6 +9,7 @@ import time
 import threading
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import pandas as pd
 
 
 class LinkyAPI:
@@ -270,16 +271,10 @@ class LinkyAPI:
                     readings = raw_data['interval_reading']
                     for d in readings:
                         value = int(d['value'])
-                        if interval == 'daily':
-                            # Wh -> kWh
-                            consumption = value / 1000
-                        else:
-                            # W pendant 30min -> kWh (W * 0.5h / 1000)
-                            consumption = (value * 0.5) / 1000
-                        
+                        # Stocker la valeur brute (Wh) - conversion en kWh au moment du calcul
                         all_data.append({
                             'datetime': d['date'],
-                            'consumption_kwh': consumption
+                            'consumption_kwh': value  # Wh brut
                         })
                         
             except Exception as e:
@@ -379,15 +374,26 @@ class LinkyScheduler:
                 data_list = []
                 for reading in raw_data['interval_reading']:
                     value = int(reading['value'])
-                    consumption = (value * 0.5) / 1000  # W pendant 30min -> kWh
+                    # Stocker la valeur brute en Wh (conversion en kWh au moment du calcul des tarifs)
                     data_list.append({
                         'datetime': reading['date'],
-                        'consumption_kwh': consumption
+                        'consumption_kwh': value  # Wh brut
                     })
                 return {'success': True, 'data': data_list, 'week': f"S{week_num}/{year}"}
+            
+            # Vérifier si c'est une erreur Cloudflare ou HTTP
+            if raw_data and isinstance(raw_data, str):
+                if 'Cloudflare' in raw_data or 'blocked' in raw_data.lower():
+                    return {'success': False, 'error': 'Bloqué par Cloudflare (IP serveur blacklistée)', 'week': f"S{week_num}/{year}", 'critical': True}
+                if '403' in raw_data or '401' in raw_data or '429' in raw_data:
+                    return {'success': False, 'error': f'Erreur HTTP dans la réponse', 'week': f"S{week_num}/{year}", 'critical': True}
+            
             return {'success': False, 'error': 'Pas de données', 'week': f"S{week_num}/{year}"}
         except Exception as e:
-            return {'success': False, 'error': str(e), 'week': f"S{week_num}/{year}"}
+            error_str = str(e)
+            # Détecter les erreurs critiques qui nécessitent d'arrêter
+            is_critical = any(x in error_str.lower() for x in ['403', '401', '429', 'cloudflare', 'blocked', 'forbidden', 'unauthorized'])
+            return {'success': False, 'error': error_str, 'week': f"S{week_num}/{year}", 'critical': is_critical}
     
     @classmethod
     def _check_week_data(cls, start_date, end_date):
@@ -425,42 +431,160 @@ class LinkyScheduler:
         return missing
     
     @classmethod
-    def _insert_data(cls, data_list):
-        """Insérer les données sans écraser les existantes"""
+    def _insert_data_fast(cls, data_list):
+        """Insérer les données rapidement SANS recalculer les tarifs (pour batch)"""
         if not data_list:
             return 0, 0
         
         conn = cls._db.get_connection()
         cursor = conn.cursor()
         
-        inserted = 0
-        skipped = 0
+        # Optimisations SQLite pour insertion en masse
+        cursor.execute('PRAGMA synchronous = OFF')
+        cursor.execute('PRAGMA journal_mode = MEMORY')
+        cursor.execute('PRAGMA cache_size = 10000')
         
-        for entry in data_list:
-            try:
-                dt_str = entry['datetime']
-                consumption = entry['consumption_kwh']
-                
-                # INSERT OR IGNORE = n'écrase pas si existe déjà
-                cursor.execute('''
-                    INSERT OR IGNORE INTO measurements 
-                    (datetime, consumption_kwh, source_file)
-                    VALUES (?, ?, ?)
-                ''', (dt_str, consumption, 'linky_api'))
-                
-                if cursor.rowcount > 0:
-                    inserted += 1
-                else:
-                    skipped += 1
-                    
-            except Exception as e:
-                print(f"[Scheduler] Erreur insertion: {e}")
-                skipped += 1
+        # Préparer les données en batch
+        batch_data = [(entry['datetime'], entry['consumption_kwh'], 'linky_api') for entry in data_list]
+        
+        # Compter les existants avant
+        cursor.execute('SELECT COUNT(*) FROM measurements')
+        count_before = cursor.fetchone()[0]
+        
+        # Insertion en masse
+        cursor.executemany('''
+            INSERT OR IGNORE INTO measurements 
+            (datetime, consumption_kwh, source_file)
+            VALUES (?, ?, ?)
+        ''', batch_data)
+        
+        # Compter après pour savoir combien ont été insérés
+        cursor.execute('SELECT COUNT(*) FROM measurements')
+        count_after = cursor.fetchone()[0]
+        
+        inserted = count_after - count_before
+        skipped = len(data_list) - inserted
+        
+        conn.commit()
+        
+        # Remettre les paramètres par défaut
+        cursor.execute('PRAGMA synchronous = NORMAL')
+        cursor.execute('PRAGMA journal_mode = DELETE')
+        
+        conn.close()
+        
+        return inserted, skipped
+    
+    @classmethod
+    def _insert_data(cls, data_list):
+        """Insérer les données et recalculer les tarifs (pour insertion unique)"""
+        inserted, skipped = cls._insert_data_fast(data_list)
+        
+        # Recalculer les tarifs pour la plage de dates insérées (seulement si des données ont été insérées)
+        if inserted > 0:
+            cls._recalculate_tarifs_for_data(data_list)
+        
+        return inserted, skipped
+    
+    @classmethod
+    def _recalculate_tarifs_for_data(cls, data_list):
+        """Recalculer les tarifs pour la plage de données insérées"""
+        if not data_list:
+            return
+        
+        # Trouver les dates min et max
+        dates = [entry['datetime'] for entry in data_list]
+        min_date_str = min(dates)[:10]  # YYYY-MM-DD
+        max_date_str = max(dates)[:10]
+        min_month = min(dates)[:7]  # YYYY-MM
+        max_month = max(dates)[:7]
+        
+        print(f"[Linky] Recalcul tarifs: {min_date_str} -> {max_date_str}")
+        
+        conn = cls._db.get_connection()
+        cursor = conn.cursor()
+        
+        # Charger les contrats
+        contracts = cls._db.load_contracts()
+        
+        # Supprimer les tarifs existants dans la plage
+        cursor.execute('''
+            DELETE FROM tarif_heures 
+            WHERE date(datetime) >= ? AND date(datetime) <= ?
+        ''', (min_date_str, max_date_str))
+        
+        cursor.execute('''
+            DELETE FROM tarif_jour 
+            WHERE date >= ? AND date <= ?
+        ''', (min_date_str, max_date_str))
+        
+        cursor.execute('''
+            DELETE FROM tarif_mois 
+            WHERE year_month >= ? AND year_month <= ?
+        ''', (min_month, max_month))
+        
+        # Récupérer les mesures dans la plage (minute 00 uniquement)
+        cursor.execute('''
+            SELECT datetime, consumption_kwh 
+            FROM measurements 
+            WHERE date(datetime) >= ? AND date(datetime) <= ?
+            AND CAST(strftime('%M', datetime) AS INTEGER) = 0
+            ORDER BY datetime
+        ''', (min_date_str, max_date_str))
+        
+        all_measurements = cursor.fetchall()
+        
+        # Calculer et insérer les tarifs heures en batch
+        tarif_heures_data = []
+        affected_dates = set()
+        affected_months = set()
+        
+        for dt_iso, consumption_wh in all_measurements:
+            dt = pd.to_datetime(dt_iso)
+            contract = cls._db._get_contract_for_datetime(dt, contracts)
+            if contract:
+                # Conversion Wh -> kWh pour le calcul du coût
+                consumption_kwh = float(consumption_wh) / 1000
+                cost = cls._db._calculate_cost(dt, consumption_kwh, contract)
+                tarif_heures_data.append((dt_iso, consumption_kwh, cost, contract.get('id', 0)))
+                affected_dates.add(dt_iso[:10])
+                affected_months.add(dt_iso[:7])
+        
+        # Insertion batch tarif_heures
+        if tarif_heures_data:
+            cursor.executemany('''
+                INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro)
+                VALUES (?, ?, ?)
+            ''', [(d[0], d[1], d[2]) for d in tarif_heures_data])
+        
+        # Recalculer les agrégations jour
+        for date_str in affected_dates:
+            cursor.execute('''
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                FROM tarif_heures WHERE date(datetime) = ?
+            ''', (date_str,))
+            day_sum = cursor.fetchone()
+            cursor.execute('''
+                INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro)
+                VALUES (?, ?, ?)
+            ''', (date_str, day_sum[0], day_sum[1]))
+        
+        # Recalculer les agrégations mois
+        for year_month in affected_months:
+            cursor.execute('''
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                FROM tarif_jour WHERE strftime('%Y-%m', date) = ?
+            ''', (year_month,))
+            month_sum = cursor.fetchone()
+            cursor.execute('''
+                INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro)
+                VALUES (?, ?, ?)
+            ''', (year_month, month_sum[0], month_sum[1]))
         
         conn.commit()
         conn.close()
         
-        return inserted, skipped
+        print(f"[Linky] Tarifs recalculés: {len(tarif_heures_data)} heures, {len(affected_dates)} jours, {len(affected_months)} mois")
     
     @classmethod
     def _fetch_missing_data_3years(cls):
@@ -522,6 +646,7 @@ class LinkyScheduler:
         total_inserted = 0
         total_skipped = 0
         weeks_processed = 0
+        all_inserted_data = []  # Accumuler toutes les données pour recalcul final
         
         cls._progress['status'] = 'running'
         cls._progress['weeks_with_missing'] = len(weeks_to_fetch)
@@ -555,20 +680,50 @@ class LinkyScheduler:
                     try:
                         result = future.result()
                         if result['success']:
-                            ins, skip = cls._insert_data(result['data'])
+                            # Insertion rapide SANS calcul tarifs
+                            ins, skip = cls._insert_data_fast(result['data'])
                             total_inserted += ins
                             total_skipped += skip
+                            # Accumuler les données pour le recalcul final
+                            all_inserted_data.extend(result['data'])
                             cls._progress['total_inserted'] = total_inserted
                             cls._progress['total_skipped'] = total_skipped
                             print(f"[Scheduler] {result['week']}: {ins} insérées, {skip} déjà présentes")
                         else:
-                            print(f"[Scheduler] {result['week']}: Erreur - {result['error']}")
+                            error_msg = result.get('error', 'Erreur inconnue')
+                            print(f"[Scheduler] {result['week']}: Erreur - {error_msg}")
+                            
+                            # Si erreur critique (403, Cloudflare, etc.), arrêter tout
+                            if result.get('critical', False):
+                                cls._progress['running'] = False
+                                cls._progress['status'] = 'error'
+                                cls._progress['message'] = f"❌ {error_msg}"
+                                cls._progress['error'] = error_msg
+                                print(f"[Scheduler] ERREUR CRITIQUE: {error_msg} - Arrêt de la récupération")
+                                return  # Sortir de la fonction
                     except Exception as e:
-                        print(f"[Scheduler] Erreur S{week_info['week_num']}/{week_info['year']}: {e}")
+                        error_str = str(e)
+                        print(f"[Scheduler] Erreur S{week_info['week_num']}/{week_info['year']}: {error_str}")
+                        
+                        # Vérifier si c'est une erreur critique
+                        if any(x in error_str.lower() for x in ['403', '401', '429', 'cloudflare', 'blocked']):
+                            cls._progress['running'] = False
+                            cls._progress['status'] = 'error'
+                            cls._progress['message'] = f"❌ {error_str}"
+                            cls._progress['error'] = error_str
+                            print(f"[Scheduler] ERREUR CRITIQUE: {error_str} - Arrêt de la récupération")
+                            return  # Sortir de la fonction
                 
                 # Attendre 1 seconde entre chaque batch de 5
                 if i + 5 < len(weeks_to_fetch):
                     time.sleep(1)
+        
+        # Recalculer les tarifs UNE SEULE FOIS à la fin
+        if total_inserted > 0 and all_inserted_data:
+            cls._progress['status'] = 'calculating'
+            cls._progress['message'] = f"Calcul des tarifs pour {total_inserted} mesures..."
+            print(f"[Scheduler] Recalcul des tarifs pour {total_inserted} mesures...")
+            cls._recalculate_tarifs_for_data(all_inserted_data)
         
         # Terminé
         cls._progress['running'] = False

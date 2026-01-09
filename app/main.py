@@ -4,8 +4,29 @@ import json
 from datetime import datetime, time, timedelta
 import os
 import sys
+import threading
 from werkzeug.utils import secure_filename
 import logging
+
+# Statut global des uploads en cours
+upload_status = {
+    'in_progress': False,
+    'filename': None,
+    'status': 'idle',  # idle, processing, done, error
+    'message': '',
+    'inserted': 0,
+    'skipped': 0,
+    'total_rows': 0
+}
+
+# Statut global du recalcul des tarifs
+recalculate_status = {
+    'in_progress': False,
+    'status': 'idle',  # idle, processing, done, error
+    'message': '',
+    'progress': 0,
+    'total': 0
+}
 
 # Configuration du logging
 logging.basicConfig(
@@ -58,9 +79,44 @@ def configuration():
     """Page de configuration"""
     return render_template('configuration.html')
 
+def process_upload_async(filepath, filename):
+    """Traitement asynchrone de l'upload"""
+    global upload_status
+    try:
+        upload_status['status'] = 'processing'
+        upload_status['message'] = 'Lecture du fichier CSV...'
+        
+        # Traitement du fichier
+        df = processor.load_csv(filepath)
+        upload_status['total_rows'] = len(df)
+        upload_status['message'] = f'Insertion de {len(df)} lignes en base...'
+        
+        # Insertion en base
+        inserted, skipped = db.insert_measurements(df, filename)
+        
+        # Logger l'upload
+        db.log_upload(filename, inserted)
+        
+        upload_status['status'] = 'done'
+        upload_status['inserted'] = inserted
+        upload_status['skipped'] = skipped
+        upload_status['message'] = f'Terminé ! {inserted} lignes insérées, {skipped} ignorées'
+        
+    except Exception as e:
+        upload_status['status'] = 'error'
+        upload_status['message'] = str(e)
+        logger.error(f"Erreur upload async: {e}")
+    finally:
+        upload_status['in_progress'] = False
+
 @app.route('/upload', methods=['POST'])
 def upload_file():
+    global upload_status
     try:
+        # Vérifier si un upload est déjà en cours
+        if upload_status['in_progress']:
+            return jsonify({'error': 'Un upload est déjà en cours, veuillez patienter'}), 400
+        
         if 'file' not in request.files:
             return jsonify({'error': 'Aucun fichier fourni'}), 400
         
@@ -74,26 +130,37 @@ def upload_file():
             filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
             file.save(filepath)
             
-            # Traitement du fichier et insertion en base
-            df = processor.load_csv(filepath)
-            inserted, skipped = db.insert_measurements(df, filename)
+            # Initialiser le statut
+            upload_status['in_progress'] = True
+            upload_status['filename'] = filename
+            upload_status['status'] = 'starting'
+            upload_status['message'] = 'Démarrage du traitement...'
+            upload_status['inserted'] = 0
+            upload_status['skipped'] = 0
+            upload_status['total_rows'] = 0
             
-            # Logger l'upload
-            db.log_upload(filename, inserted)
+            # Lancer le traitement en arrière-plan
+            thread = threading.Thread(target=process_upload_async, args=(filepath, filename))
+            thread.daemon = True
+            thread.start()
             
             return jsonify({
                 'success': True,
-                'message': 'Fichier uploadé et données insérées en base',
-                'filename': filename,
-                'rows': len(df),
-                'inserted': inserted,
-                'skipped': skipped
+                'async': True,
+                'message': 'Traitement lancé en arrière-plan',
+                'filename': filename
             })
         
         return jsonify({'error': 'Type de fichier non autorisé'}), 400
     
     except Exception as e:
+        upload_status['in_progress'] = False
         return jsonify({'error': str(e)}), 500
+
+@app.route('/api/upload_status', methods=['GET'])
+def get_upload_status():
+    """Récupérer le statut de l'upload en cours"""
+    return jsonify(upload_status)
 
 @app.route('/api/contracts', methods=['GET'])
 def get_contracts():
@@ -142,28 +209,74 @@ def configure():
         logger.error(f"Erreur lors de la configuration: {str(e)}", exc_info=True)
         return jsonify({'error': str(e)}), 500
 
-@app.route('/api/recalculate_tarifs', methods=['GET', 'POST'])
-def recalculate_tarifs():
-    """Recalculer les tarifs pour les périodes modifiées (streaming avec progression)"""
+def process_recalculate_async(changed_periods):
+    """Traitement asynchrone du recalcul des tarifs"""
+    global recalculate_status
     try:
-        # Récupérer les périodes modifiées
-        changed_periods = app.config.get('CHANGED_PERIODS', None)
-        logger.info(f"Début du recalcul des tarifs pour {len(changed_periods) if changed_periods else 'toutes les'} périodes")
+        recalculate_status['status'] = 'processing'
+        recalculate_status['message'] = 'Initialisation du recalcul...'
         
-        def generate():
-            for progress, total in db.recalculate_all_tarifs(changed_periods):
-                logger.info(f"Progression: {progress}/{total}")
-                yield f"data: {json.dumps({'progress': progress, 'total': total})}\n\n"
-            logger.info("Recalcul terminé")
-            yield f"data: {json.dumps({'done': True})}\n\n"
-            
-            # Nettoyer après recalcul
-            app.config.pop('CHANGED_PERIODS', None)
+        for progress, total in db.recalculate_all_tarifs(changed_periods):
+            recalculate_status['progress'] = progress
+            recalculate_status['total'] = total
+            recalculate_status['message'] = f'Traitement: {progress}/{total} mesures'
+            logger.info(f"Recalcul progression: {progress}/{total}")
         
-        return app.response_class(generate(), mimetype='text/event-stream')
+        recalculate_status['status'] = 'done'
+        recalculate_status['message'] = 'Recalcul terminé avec succès'
+        logger.info("Recalcul terminé avec succès")
+        
     except Exception as e:
         logger.error(f"Erreur lors du recalcul: {str(e)}", exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        recalculate_status['status'] = 'error'
+        recalculate_status['message'] = f'Erreur: {str(e)}'
+    finally:
+        recalculate_status['in_progress'] = False
+        # Nettoyer après recalcul
+        app.config.pop('CHANGED_PERIODS', None)
+
+
+@app.route('/api/recalculate_tarifs', methods=['GET', 'POST'])
+def recalculate_tarifs():
+    """Lancer le recalcul des tarifs en arrière-plan"""
+    global recalculate_status
+    
+    # Si un recalcul est déjà en cours, retourner le statut
+    if recalculate_status['in_progress']:
+        return jsonify({
+            'success': True,
+            'async': True,
+            'message': 'Recalcul déjà en cours',
+            'status': recalculate_status['status']
+        })
+    
+    # Récupérer les périodes modifiées
+    changed_periods = app.config.get('CHANGED_PERIODS', None)
+    logger.info(f"Début du recalcul des tarifs pour {len(changed_periods) if changed_periods else 'toutes les'} périodes")
+    
+    # Initialiser le statut
+    recalculate_status['in_progress'] = True
+    recalculate_status['status'] = 'processing'
+    recalculate_status['message'] = 'Démarrage du recalcul...'
+    recalculate_status['progress'] = 0
+    recalculate_status['total'] = 0
+    
+    # Lancer le traitement en arrière-plan
+    thread = threading.Thread(target=process_recalculate_async, args=(changed_periods,))
+    thread.daemon = True
+    thread.start()
+    
+    return jsonify({
+        'success': True,
+        'async': True,
+        'message': 'Recalcul lancé en arrière-plan'
+    })
+
+
+@app.route('/api/recalculate_tarifs/status')
+def recalculate_tarifs_status():
+    """Retourne le statut du recalcul en cours"""
+    return jsonify(recalculate_status)
 
 @app.route('/analyze', methods=['POST'])
 def analyze():
@@ -368,7 +481,7 @@ def get_filtered_data():
                     FROM tarif_mois
                     ORDER BY year DESC
                 '''
-                df_years = pd.read_sql_query(query, conn)
+                df_years = pd.read_sql_query(query_years, conn)
                 
                 if len(df_years) == 0:
                     conn.close()
@@ -432,30 +545,30 @@ def get_filtered_data():
                 query = '''
                     SELECT 
                         substr(year_month, 1, 4) as year,
-                    SUM(consumption_kwh) as total_consumption,
-                    SUM(cost_euro) as total_cost
-                FROM tarif_mois
-                GROUP BY substr(year_month, 1, 4)
-                ORDER BY year
-            '''
-            df_years = pd.read_sql_query(query, conn)
-            
-            if len(df_years) == 0:
-                conn.close()
-                return jsonify({'error': 'Aucune donnée disponible'}), 404
-            
-            # Préparer les données : graphique simple avec une barre par année
-            chart_data = {
-                'type': 'year_totals',  # Nouveau type pour graphique annuel simple
-                'labels': df_years['year'].tolist(),
-                'values': df_years['total_consumption'].tolist(),
-                'costs': df_years['total_cost'].tolist()
-            }
-            
-            # Stats globales : somme de toutes les années
-            total_consumption = df_years['total_consumption'].sum()
-            total_cost = df_years['total_cost'].sum()
-            data_points = len(df_years)
+                        SUM(consumption_kwh) as total_consumption,
+                        SUM(cost_euro) as total_cost
+                    FROM tarif_mois
+                    GROUP BY substr(year_month, 1, 4)
+                    ORDER BY year
+                '''
+                df_years = pd.read_sql_query(query, conn)
+                
+                if len(df_years) == 0:
+                    conn.close()
+                    return jsonify({'error': 'Aucune donnée disponible'}), 404
+                
+                # Préparer les données : graphique simple avec une barre par année
+                chart_data = {
+                    'type': 'year_totals',  # Nouveau type pour graphique annuel simple
+                    'labels': df_years['year'].tolist(),
+                    'values': df_years['total_consumption'].tolist(),
+                    'costs': df_years['total_cost'].tolist()
+                }
+                
+                # Stats globales : somme de toutes les années
+                total_consumption = df_years['total_consumption'].sum()
+                total_cost = df_years['total_cost'].sum()
+                data_points = len(df_years)
         
         conn.close()
         
