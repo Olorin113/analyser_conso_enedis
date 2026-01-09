@@ -500,9 +500,7 @@ function displayResults(data, filterType) {
     let displayMode = 'consumption';  // Par défaut, consommation
     
     // Ajouter un switch toggle si c'est une comparaison multi-années OU un graphique annuel
-    let switchHtml = '';
-    if (isComparison || isYearTotals) {
-        switchHtml = `
+    let switchHtml = `
         <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 15px; gap: 10px;">
             <span style="font-weight: ${displayMode === 'consumption' ? 'bold' : 'normal'}; color: ${displayMode === 'consumption' ? '#3498db' : '#666'};">kWh</span>
             <label class="toggle-switch">
@@ -553,8 +551,7 @@ function displayResults(data, filterType) {
         }
         </style>
         `;
-    }
-    
+
     chartsResults.innerHTML = `<div class="card">${switchHtml}<div id="chart" style="width:100%; height:500px;"></div></div>`;
     
     // Détruire l'ancien graphique si existant
@@ -565,6 +562,8 @@ function displayResults(data, filterType) {
     // Initialiser ECharts
     const chartDom = document.getElementById('chart');
     window.myChart = echarts.init(chartDom);
+    window.myChart.resize();
+    setTimeout(() => { window.myChart.resize(); }, 100);
 
     // Palette de couleurs unique pour toutes les séries (années, mois, jours)
     function getSeriesColor(index, mode) {
@@ -765,53 +764,51 @@ function displayResults(data, filterType) {
     window.myChart.setOption(option);
     
     // Gérer le changement du toggle switch (si comparaison ou totaux annuels)
-    if (isComparison || isYearTotals) {
-        const toggle = document.getElementById('displayModeToggle');
-        if (toggle) {
-            toggle.addEventListener('change', function() {
-                displayMode = this.checked ? 'cost' : 'consumption';
-                
-                // Mettre à jour les labels (gras pour la sélection active)
-                const labels = this.parentElement.parentElement.querySelectorAll('span');
-                if (displayMode === 'consumption') {
-                    labels[0].style.fontWeight = 'bold';
-                    labels[0].style.color = '#3498db';
-                    labels[1].style.fontWeight = 'normal';
-                    labels[1].style.color = '#666';
-                } else {
-                    labels[0].style.fontWeight = 'normal';
-                    labels[0].style.color = '#666';
-                    labels[1].style.fontWeight = 'bold';
-                    labels[1].style.color = '#27ae60';
-                }
-                
-                // Mettre à jour le graphique
-                option.yAxis.name = displayMode === 'cost' ? '€' : 'kWh';
-                option.yAxis.nameLocation = 'end';
-                option.yAxis.nameGap = 10;
-                option.yAxis.nameTextStyle = {
-                    align: 'right',
-                    padding: [0, 0, 10, 0]
-                };
-                option.series = createSeries(displayMode);
-                
-                // Mettre à jour le titre selon le type
-                if (isYearTotals) {
-                    option.title.text = displayMode === 'cost' 
-                        ? 'Consommation annuelle (€)' 
-                        : 'Consommation annuelle (kWh)';
-                } else if (data.chart_data.type === 'year_months_comparison') {
-                    option.title.text = displayMode === 'cost' 
-                        ? 'Comparaison mensuelle (€)' 
-                        : 'Comparaison mensuelle (kWh)';
-                } else {
-                    option.title.text = displayMode === 'cost' 
-                        ? (filterType === 'month' ? 'Comparaison journalière (€)' : 'Comparaison (€)')
-                        : (filterType === 'month' ? 'Comparaison journalière (kWh)' : 'Comparaison (kWh)');
-                }
-                window.myChart.setOption(option);
-            });
-        }
+    const toggle = document.getElementById('displayModeToggle');
+    if (toggle) {
+        toggle.addEventListener('change', function() {
+            displayMode = this.checked ? 'cost' : 'consumption';
+            
+            // Mettre à jour les labels (gras pour la sélection active)
+            const labels = this.parentElement.parentElement.querySelectorAll('span');
+            if (displayMode === 'consumption') {
+                labels[0].style.fontWeight = 'bold';
+                labels[0].style.color = '#3498db';
+                labels[1].style.fontWeight = 'normal';
+                labels[1].style.color = '#666';
+            } else {
+                labels[0].style.fontWeight = 'normal';
+                labels[0].style.color = '#666';
+                labels[1].style.fontWeight = 'bold';
+                labels[1].style.color = '#27ae60';
+            }
+            
+            // Mettre à jour le graphique
+            option.yAxis.name = displayMode === 'cost' ? '€' : 'kWh';
+            option.yAxis.nameLocation = 'end';
+            option.yAxis.nameGap = 10;
+            option.yAxis.nameTextStyle = {
+                align: 'right',
+                padding: [0, 0, 10, 0]
+            };
+            option.series = createSeries(displayMode);
+            
+            // Mettre à jour le titre selon le type
+            if (isYearTotals) {
+                option.title.text = displayMode === 'cost' 
+                    ? 'Consommation annuelle (€)' 
+                    : 'Consommation annuelle (kWh)';
+            } else if (data.chart_data.type === 'year_months_comparison') {
+                option.title.text = displayMode === 'cost' 
+                    ? 'Comparaison mensuelle (€)' 
+                    : 'Comparaison mensuelle (kWh)';
+            } else {
+                option.title.text = displayMode === 'cost' 
+                    ? (filterType === 'month' ? 'Comparaison journalière (€)' : 'Comparaison (€)')
+                    : (filterType === 'month' ? 'Comparaison journalière (kWh)' : 'Comparaison (kWh)');
+            }
+            window.myChart.setOption(option);
+        });
     }
     
     // Rendre le graphique responsive
