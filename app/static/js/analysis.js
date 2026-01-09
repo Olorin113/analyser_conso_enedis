@@ -490,8 +490,8 @@ function displayResults(data, filterType) {
     // GRAPHIQUE avec Apache ECharts
     const chartsResults = document.getElementById('chartsResults');
     
-    // Déterminer si c'est une comparaison multi-séries
-    const isComparison = (data.chart_data.type === 'year_months_comparison');
+    // Déterminer si c'est une comparaison multi-séries (mois entre années OU jours d'un mois entre années)
+    const isComparison = (data.chart_data.type === 'year_months_comparison' || data.chart_data.type === 'month_comparison');
     
     // Déterminer si c'est un graphique de totaux annuels
     const isYearTotals = (data.chart_data.type === 'year_totals');
@@ -914,8 +914,8 @@ function displayResults(data, filterType) {
         series: createSeries(displayMode)
     };
     
-    // Appliquer la configuration
-    window.myChart.setOption(option);
+    // Appliquer la configuration (notMerge pour remplacer complètement l'ancienne config)
+    window.myChart.setOption(option, {notMerge: true});
     
     // Gérer le changement du toggle switch (si comparaison ou totaux annuels)
     const toggle = document.getElementById('displayModeToggle');
@@ -965,6 +965,10 @@ function displayResults(data, filterType) {
                 option.title.text = displayMode === 'cost' 
                     ? 'Comparaison mensuelle (€)' 
                     : 'Comparaison mensuelle (kWh)';
+            } else if (data.chart_data.type === 'month_comparison') {
+                option.title.text = displayMode === 'cost' 
+                    ? 'Comparaison journalière (€)' 
+                    : 'Comparaison journalière (kWh)';
             } else {
                 option.title.text = displayMode === 'cost' 
                     ? 'Consommation (€)' 
