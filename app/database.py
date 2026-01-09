@@ -75,11 +75,18 @@ class Database:
                 datetime TEXT NOT NULL,
                 consumption_kwh REAL NOT NULL,
                 cost_euro REAL NOT NULL,
+                subscription_euro REAL DEFAULT 0,
                 contract_id INTEGER,
                 UNIQUE(datetime)
             )
         ''')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_tarif_heures_datetime ON tarif_heures(datetime)')
+        
+        # Migration: ajouter subscription_euro si pas présent
+        try:
+            cursor.execute('ALTER TABLE tarif_heures ADD COLUMN subscription_euro REAL DEFAULT 0')
+        except:
+            pass
         
         # Table tarif_jour (agrégation journalière avec coût)
         cursor.execute('''
@@ -88,10 +95,16 @@ class Database:
                 date TEXT NOT NULL,
                 consumption_kwh REAL NOT NULL,
                 cost_euro REAL NOT NULL,
+                subscription_euro REAL DEFAULT 0,
                 UNIQUE(date)
             )
         ''')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_tarif_jour_date ON tarif_jour(date)')
+        
+        try:
+            cursor.execute('ALTER TABLE tarif_jour ADD COLUMN subscription_euro REAL DEFAULT 0')
+        except:
+            pass
         
         # Table tarif_mois (agrégation mensuelle avec coût)
         cursor.execute('''
@@ -100,10 +113,16 @@ class Database:
                 year_month TEXT NOT NULL,
                 consumption_kwh REAL NOT NULL,
                 cost_euro REAL NOT NULL,
+                subscription_euro REAL DEFAULT 0,
                 UNIQUE(year_month)
             )
         ''')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_tarif_mois_year_month ON tarif_mois(year_month)')
+        
+        try:
+            cursor.execute('ALTER TABLE tarif_mois ADD COLUMN subscription_euro REAL DEFAULT 0')
+        except:
+            pass
         
         conn.commit()
         conn.close()
@@ -193,40 +212,45 @@ class Database:
                 # Conversion Wh -> kWh pour le calcul du coût
                 consumption_kwh = float(consumption_wh) / 1000
                 cost = self._calculate_cost(dt, consumption_kwh, contract)
-                tarif_heures_data.append((dt_iso, consumption_kwh, cost, contract.get('id', 0)))
+                
+                # Abonnement horaire : mensuel / ~730 heures (moyenne par mois)
+                subscription_monthly = contract.get('subscription_price', 0) or 0
+                subscription_hourly = subscription_monthly / 730.0
+                
+                tarif_heures_data.append((dt_iso, consumption_kwh, cost, subscription_hourly, contract.get('id', 0)))
                 affected_dates.add(dt_iso[:10])
                 affected_months.add(dt_iso[:7])
         
         # Insertion batch tarif_heures
         if tarif_heures_data:
             cursor.executemany('''
-                INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro, contract_id)
-                VALUES (?, ?, ?, ?)
+                INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro, subscription_euro, contract_id)
+                VALUES (?, ?, ?, ?, ?)
             ''', tarif_heures_data)
         
         # 8. Recalculer les agrégations jour
         for date_str in affected_dates:
             cursor.execute('''
-                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0), COALESCE(SUM(subscription_euro), 0)
                 FROM tarif_heures WHERE date(datetime) = ?
             ''', (date_str,))
             day_sum = cursor.fetchone()
             cursor.execute('''
-                INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro)
-                VALUES (?, ?, ?)
-            ''', (date_str, day_sum[0], day_sum[1]))
+                INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro, subscription_euro)
+                VALUES (?, ?, ?, ?)
+            ''', (date_str, day_sum[0], day_sum[1], day_sum[2]))
         
         # 9. Recalculer les agrégations mois
         for year_month in affected_months:
             cursor.execute('''
-                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0), COALESCE(SUM(subscription_euro), 0)
                 FROM tarif_jour WHERE strftime('%Y-%m', date) = ?
             ''', (year_month,))
             month_sum = cursor.fetchone()
             cursor.execute('''
-                INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro)
-                VALUES (?, ?, ?)
-            ''', (year_month, month_sum[0], month_sum[1]))
+                INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro, subscription_euro)
+                VALUES (?, ?, ?, ?)
+            ''', (year_month, month_sum[0], month_sum[1], month_sum[2]))
         
         conn.commit()
         
@@ -575,35 +599,39 @@ class Database:
         date_str = dt_iso[:10]
         year_month = dt_iso[:7]
         
+        # Abonnement horaire : mensuel / ~730 heures (moyenne par mois)
+        subscription_monthly = contract.get('subscription_price', 0) or 0
+        subscription_hourly = subscription_monthly / 730.0
+        
         # Tarif heures
         cursor.execute('''
-            INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro, contract_id)
-            VALUES (?, ?, ?, ?)
-        ''', (dt_iso, consumption_kwh, cost, contract.get('id', 0)))
+            INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro, subscription_euro, contract_id)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (dt_iso, consumption_kwh, cost, subscription_hourly, contract.get('id', 0)))
         
         # Tarif jour - agrégation
         cursor.execute('''
-            SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+            SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0), COALESCE(SUM(subscription_euro), 0)
             FROM tarif_heures
             WHERE date(datetime) = ?
         ''', (date_str,))
         day_sum = cursor.fetchone()
         cursor.execute('''
-            INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro)
-            VALUES (?, ?, ?)
-        ''', (date_str, day_sum[0], day_sum[1]))
+            INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro, subscription_euro)
+            VALUES (?, ?, ?, ?)
+        ''', (date_str, day_sum[0], day_sum[1], day_sum[2]))
         
         # Tarif mois - agrégation
         cursor.execute('''
-            SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+            SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0), COALESCE(SUM(subscription_euro), 0)
             FROM tarif_jour
             WHERE strftime('%Y-%m', date) = ?
         ''', (year_month,))
         month_sum = cursor.fetchone()
         cursor.execute('''
-            INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro)
-            VALUES (?, ?, ?)
-        ''', (year_month, month_sum[0], month_sum[1]))
+            INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro, subscription_euro)
+            VALUES (?, ?, ?, ?)
+        ''', (year_month, month_sum[0], month_sum[1], month_sum[2]))
     
     def recalculate_all_tarifs(self, changed_periods=None):
         """Recalculer les tarifs pour les périodes modifiées uniquement"""

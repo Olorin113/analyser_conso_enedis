@@ -331,14 +331,14 @@ def get_filtered_data():
 
         total_consumption = 0
         total_cost = 0
+        total_subscription = 0
         data_points = 0
         
         # Choisir la table selon la granularité
 
         if filter_type == 'day':
-            # Comparaison des jours d'un mois ebash: sqlite3: command not foundntre toutes les années
+            # Comparaison des jours d'un mois entre toutes les années
             month = int(filters.get('month'))
-            # Optionnel : année sélectionnée pour focus (non utilisé ici)
             query_years = '''
                 SELECT DISTINCT strftime('%Y', date) as year
                 FROM tarif_jour
@@ -355,7 +355,8 @@ def get_filtered_data():
                     SELECT 
                         CAST(strftime('%d', date) AS INTEGER) as day,
                         SUM(consumption_kwh) as total_consumption,
-                        SUM(cost_euro) as total_cost
+                        SUM(cost_euro) as total_cost,
+                        SUM(subscription_euro) as total_subscription
                     FROM tarif_jour
                     WHERE strftime('%Y', date) = ? AND strftime('%m', date) = ?
                     GROUP BY day
@@ -364,13 +365,16 @@ def get_filtered_data():
                 df_days = pd.read_sql_query(query, conn, params=[year, f"{month:02d}"])
                 values_by_day = [None] * max_days
                 costs_by_day = [None] * max_days
+                subs_by_day = [None] * max_days
                 for _, row in df_days.iterrows():
                     day_idx = int(row['day']) - 1
                     values_by_day[day_idx] = row['total_consumption']
                     costs_by_day[day_idx] = row['total_cost']
+                    subs_by_day[day_idx] = row['total_subscription']
                 all_years_data[year] = {
                     'values': values_by_day,
-                    'costs': costs_by_day
+                    'costs': costs_by_day,
+                    'subscriptions': subs_by_day
                 }
             chart_data = {
                 'type': 'month_comparison',
@@ -383,16 +387,18 @@ def get_filtered_data():
                 chart_data['series'].append({
                     'year': year,
                     'values': data['values'],
-                    'costs': data['costs']
+                    'costs': data['costs'],
+                    'subscriptions': data['subscriptions']
                 })
             total_consumption = sum([sum([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
             total_cost = sum([sum([c for c in data['costs'] if c is not None]) for data in all_years_data.values()])
+            total_subscription = sum([sum([s for s in data['subscriptions'] if s is not None]) for data in all_years_data.values()])
             data_points = sum([len([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
 
         elif filter_type == 'range':
             # Plage de dates classique (heure par heure)
             query = '''
-                SELECT datetime, consumption_kwh, cost_euro
+                SELECT datetime, consumption_kwh, cost_euro, COALESCE(subscription_euro, 0) as subscription_euro
                 FROM tarif_heures
                 WHERE datetime >= ? AND datetime <= ?
                 ORDER BY datetime
@@ -408,10 +414,12 @@ def get_filtered_data():
             chart_data = {
                 'labels': [dt.strftime('%Y-%m-%d %H:%M') for dt in df['datetime']],
                 'values': df['consumption_kwh'].tolist(),
-                'costs': df['cost_euro'].tolist()
+                'costs': df['cost_euro'].tolist(),
+                'subscriptions': df['subscription_euro'].tolist()
             }
             total_consumption = float(df['consumption_kwh'].sum())
             total_cost = float(df['cost_euro'].sum())
+            total_subscription = float(df['subscription_euro'].sum())
             data_points = int(len(df))
             
         elif filter_type == 'month':
@@ -432,7 +440,8 @@ def get_filtered_data():
                     SELECT 
                         CAST(substr(year_month, 6, 2) AS INTEGER) as month,
                         SUM(consumption_kwh) as total_consumption,
-                        SUM(cost_euro) as total_cost
+                        SUM(cost_euro) as total_cost,
+                        SUM(subscription_euro) as total_subscription
                     FROM tarif_mois
                     WHERE substr(year_month, 1, 4) = ?
                     GROUP BY month
@@ -442,13 +451,16 @@ def get_filtered_data():
                 if len(df_year) > 0:
                     values_by_month = [None] * 12
                     costs_by_month = [None] * 12
+                    subs_by_month = [None] * 12
                     for _, row in df_year.iterrows():
                         month_idx = int(row['month']) - 1
                         values_by_month[month_idx] = row['total_consumption']
                         costs_by_month[month_idx] = row['total_cost']
+                        subs_by_month[month_idx] = row['total_subscription']
                     all_years_data[year] = {
                         'values': values_by_month,
-                        'costs': costs_by_month
+                        'costs': costs_by_month,
+                        'subscriptions': subs_by_month
                     }
             chart_data = {
                 'type': 'year_months_comparison',
@@ -461,10 +473,12 @@ def get_filtered_data():
                 chart_data['series'].append({
                     'year': year,
                     'values': data['values'],
-                    'costs': data['costs']
+                    'costs': data['costs'],
+                    'subscriptions': data['subscriptions']
                 })
             total_consumption = sum([sum([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
             total_cost = sum([sum([c for c in data['costs'] if c is not None]) for data in all_years_data.values()])
+            total_subscription = sum([sum([s for s in data['subscriptions'] if s is not None]) for data in all_years_data.values()])
             data_points = sum([len([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
             
         elif filter_type == 'year':
@@ -546,7 +560,8 @@ def get_filtered_data():
                     SELECT 
                         substr(year_month, 1, 4) as year,
                         SUM(consumption_kwh) as total_consumption,
-                        SUM(cost_euro) as total_cost
+                        SUM(cost_euro) as total_cost,
+                        SUM(subscription_euro) as total_subscription
                     FROM tarif_mois
                     GROUP BY substr(year_month, 1, 4)
                     ORDER BY year
@@ -562,12 +577,14 @@ def get_filtered_data():
                     'type': 'year_totals',  # Nouveau type pour graphique annuel simple
                     'labels': df_years['year'].tolist(),
                     'values': df_years['total_consumption'].tolist(),
-                    'costs': df_years['total_cost'].tolist()
+                    'costs': df_years['total_cost'].tolist(),
+                    'subscriptions': df_years['total_subscription'].tolist()
                 }
                 
                 # Stats globales : somme de toutes les années
                 total_consumption = df_years['total_consumption'].sum()
                 total_cost = df_years['total_cost'].sum()
+                total_subscription = df_years['total_subscription'].sum()
                 data_points = len(df_years)
         
         conn.close()
@@ -576,6 +593,8 @@ def get_filtered_data():
         stats = {
             'total_consumption_kwh': round(total_consumption, 2),
             'total_cost_euro': round(total_cost, 2),
+            'total_subscription_euro': round(total_subscription, 2),
+            'total_with_subscription_euro': round(total_cost + total_subscription, 2),
             'avg_price_per_kwh': round(total_cost / total_consumption, 4) if total_consumption > 0 else 0,
             'data_points': data_points
         }

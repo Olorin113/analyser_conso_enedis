@@ -2,7 +2,7 @@
 const filterType = document.getElementById('filterType');
 const rangeFilter = document.getElementById('rangeFilter');
 const yearFilter = document.getElementById('yearFilter');
-// const monthFilter = document.getElementById('monthFilter');
+const monthFilter = document.getElementById('monthFilter');
 const dayFilter = document.getElementById('dayFilter');
 const analyzeBtn = document.getElementById('analyzeBtn');
 const resultsSection = document.getElementById('resultsSection');
@@ -12,8 +12,8 @@ filterType.addEventListener('change', (e) => {
     // Cacher tous les filtres
     rangeFilter.classList.add('hidden');
     yearFilter.classList.add('hidden');
-    // monthFilter.classList.add('hidden');
-    dayFilter.classList.add('hidden');
+    if (monthFilter) monthFilter.classList.add('hidden');
+    if (dayFilter) dayFilter.classList.add('hidden');
     
     // Afficher le filtre sélectionné
     switch(e.target.value) {
@@ -24,10 +24,10 @@ filterType.addEventListener('change', (e) => {
             yearFilter.classList.remove('hidden');
             break;
         case 'month':
-            // monthFilter.classList.remove('hidden');
+            if (monthFilter) monthFilter.classList.remove('hidden');
             break;
         case 'day':
-            dayFilter.classList.remove('hidden');
+            if (dayFilter) dayFilter.classList.remove('hidden');
             break;
     }
 });
@@ -109,10 +109,10 @@ analyzeBtn.addEventListener('click', () => {
             }
             break;
         case 'year':
-            // Plus de sélection d'année, toutes les années seront comparées
+            // Toutes les années seront comparées
             break;
         case 'month':
-            // Plus de sélection d'année, seulement le mois (filtre supprimé)
+            // Tous les 12 mois comparés entre années
             break;
         case 'day':
             // Comparaison des jours d'un mois entre années
@@ -490,10 +490,10 @@ function displayResults(data, filterType) {
     // GRAPHIQUE avec Apache ECharts
     const chartsResults = document.getElementById('chartsResults');
     
-    // Déterminer si c'est une comparaison multi-séries (mois seulement maintenant)
-    const isComparison = (data.chart_data.type === 'month_comparison' || data.chart_data.type === 'year_months_comparison');
+    // Déterminer si c'est une comparaison multi-séries
+    const isComparison = (data.chart_data.type === 'year_months_comparison');
     
-    // Déterminer si c'est un graphique annuel (totaux par année)
+    // Déterminer si c'est un graphique de totaux annuels
     const isYearTotals = (data.chart_data.type === 'year_totals');
     
     // Mode d'affichage (consommation par défaut)
@@ -592,6 +592,21 @@ function displayResults(data, filterType) {
         const palette = mode === 'cost' ? greensPalette : bluesPalette;
         return palette[index % palette.length];
     }
+    
+    // Palette de couleurs pour les abonnements (violets/mauves)
+    function getSubscriptionColor(index) {
+        const purplePalette = [
+            'rgba(74, 35, 90, 0.85)',
+            'rgba(91, 44, 111, 0.85)',
+            'rgba(108, 52, 131, 0.85)',
+            'rgba(125, 60, 152, 0.85)',
+            'rgba(142, 68, 173, 0.85)',
+            'rgba(165, 105, 189, 0.85)',
+            'rgba(187, 143, 206, 0.85)',
+            'rgba(210, 180, 222, 0.85)'
+        ];
+        return purplePalette[index % purplePalette.length];
+    }
 
     // Déterminer si on affiche les prix au-dessus (uniquement si < 30 barres visibles et pas une comparaison)
     const showPriceLabels = !isComparison && !isYearTotals && data.chart_data.values && data.chart_data.values.length <= 30;
@@ -600,63 +615,175 @@ function displayResults(data, filterType) {
     function createSeries(mode) {
         if (isComparison) {
             // Comparaison multi-années/mois/jours
-            return data.chart_data.series.map((s, idx) => {
-                return {
-                    name: s.year,
-                    type: 'bar',
-                    data: mode === 'cost' ? s.costs : s.values,
-                    itemStyle: {
-                        color: getSeriesColor(idx, mode)
-                    },
-                    barMaxWidth: 30
-                };
-            });
+            if (mode === 'cost') {
+                // En mode coût, créer des séries empilées (abonnement EN BAS + conso au-dessus)
+                const series = [];
+                data.chart_data.series.forEach((s, idx) => {
+                    // Série abonnement EN BAS (première dans le stack)
+                    series.push({
+                        name: s.year + '_abo',
+                        type: 'bar',
+                        stack: 'stack_' + s.year,
+                        data: s.subscriptions || s.costs.map(() => 0),
+                        itemStyle: {
+                            color: getSubscriptionColor(idx)
+                        },
+                        barMaxWidth: 30,
+                        legendHoverLink: false
+                    });
+                    // Série consommation AU-DESSUS (visible dans la légende)
+                    series.push({
+                        name: s.year,
+                        type: 'bar',
+                        stack: 'stack_' + s.year,
+                        data: s.costs,
+                        itemStyle: {
+                            color: getSeriesColor(idx, 'cost')
+                        },
+                        barMaxWidth: 30
+                    });
+                });
+                return series;
+            } else {
+                // Mode kWh : pas d'abonnement, juste les valeurs
+                return data.chart_data.series.map((s, idx) => {
+                    return {
+                        name: s.year,
+                        type: 'bar',
+                        data: s.values,
+                        itemStyle: {
+                            color: getSeriesColor(idx, mode)
+                        },
+                        barMaxWidth: 30
+                    };
+                });
+            }
         } else if (isYearTotals) {
-            // Graphique annuel : une barre par année avec palette de couleurs
-            return [{
-                type: 'bar',
-                data: mode === 'cost' ? data.chart_data.costs : data.chart_data.values,
-                itemStyle: {
-                    color: function(params) {
-                        return getSeriesColor(params.dataIndex, mode);
+            // Graphique de totaux (annuel ou mensuel) : une barre par période avec palette de couleurs
+            if (mode === 'cost') {
+                // Barres empilées pour le mode coût (abonnement EN BAS)
+                return [
+                    {
+                        name: 'Abonnement',
+                        type: 'bar',
+                        stack: 'total',
+                        data: data.chart_data.subscriptions || data.chart_data.costs.map(() => 0),
+                        itemStyle: {
+                            color: function(params) {
+                                return getSubscriptionColor(params.dataIndex);
+                            }
+                        },
+                        label: {
+                            show: false
+                        },
+                        barMaxWidth: 80
+                    },
+                    {
+                        name: 'Consommation',
+                        type: 'bar',
+                        stack: 'total',
+                        data: data.chart_data.costs,
+                        itemStyle: {
+                            color: function(params) {
+                                return getSeriesColor(params.dataIndex, 'cost');
+                            }
+                        },
+                        label: {
+                            show: true,
+                            position: 'top',
+                            formatter: function(params) {
+                                const cost = data.chart_data.costs[params.dataIndex] || 0;
+                                const sub = data.chart_data.subscriptions ? (data.chart_data.subscriptions[params.dataIndex] || 0) : 0;
+                                return (cost + sub).toFixed(0) + ' €';
+                            },
+                            fontSize: 12,
+                            fontWeight: 'bold',
+                            color: '#333'
+                        },
+                        barMaxWidth: 80
                     }
-                },
-                label: {
-                    show: true,
-                    position: 'top',
-                    formatter: function(params) {
-                        if (mode === 'cost') {
-                            return params.value.toFixed(0) + ' €';
-                        } else {
-                            return params.value.toFixed(0) + ' kWh';
+                ];
+            } else {
+                // Mode kWh : une seule série, pas d'abonnement
+                return [{
+                    name: 'Consommation',
+                    type: 'bar',
+                    data: data.chart_data.values,
+                    itemStyle: {
+                        color: function(params) {
+                            return getSeriesColor(params.dataIndex, mode);
                         }
                     },
-                    fontSize: 12,
-                    fontWeight: 'bold',
-                    color: '#333'
-                },
-                barMaxWidth: 80
-            }];
-        } else {
-            // Graphique simple
-            return [{
-                type: 'bar',
-                data: mode === 'cost' ? data.chart_data.costs : data.chart_data.values,
-                itemStyle: {
-                    color: mode === 'cost' ? 'rgba(39, 174, 96, 0.85)' : '#3498db'
-                },
-                label: {
-                    show: showPriceLabels,
-                    position: 'top',
-                    formatter: function(params) {
-                        const cost = data.chart_data.costs[params.dataIndex];
-                        return cost.toFixed(2) + '€';
+                    label: {
+                        show: true,
+                        position: 'top',
+                        formatter: function(params) {
+                            return params.value.toFixed(0) + ' kWh';
+                        },
+                        fontSize: 12,
+                        fontWeight: 'bold',
+                        color: '#333'
                     },
-                    fontSize: 10,
-                    color: '#333'
-                },
-                barMaxWidth: 50
-            }];
+                    barMaxWidth: 80
+                }];
+            }
+        } else {
+            // Graphique simple (range)
+            if (mode === 'cost') {
+                return [
+                    {
+                        name: 'Abonnement',
+                        type: 'bar',
+                        stack: 'total',
+                        data: data.chart_data.subscriptions || data.chart_data.costs.map(() => 0),
+                        itemStyle: {
+                            color: 'rgba(142, 68, 173, 0.85)'  // Violet
+                        },
+                        barMaxWidth: 50
+                    },
+                    {
+                        name: 'Consommation',
+                        type: 'bar',
+                        stack: 'total',
+                        data: data.chart_data.costs,
+                        itemStyle: {
+                            color: 'rgba(39, 174, 96, 0.85)'
+                        },
+                        label: {
+                            show: showPriceLabels,
+                            position: 'top',
+                            formatter: function(params) {
+                                const cost = data.chart_data.costs[params.dataIndex] || 0;
+                                const sub = data.chart_data.subscriptions ? (data.chart_data.subscriptions[params.dataIndex] || 0) : 0;
+                                return (cost + sub).toFixed(2) + '€';
+                            },
+                            fontSize: 10,
+                            color: '#333'
+                        },
+                        barMaxWidth: 50
+                    }
+                ];
+            } else {
+                // Mode kWh : une seule série
+                return [{
+                    name: 'Consommation',
+                    type: 'bar',
+                    data: data.chart_data.values,
+                    itemStyle: {
+                        color: '#3498db'
+                    },
+                    label: {
+                        show: showPriceLabels,
+                        position: 'top',
+                        formatter: function(params) {
+                            return params.value.toFixed(2) + ' kWh';
+                        },
+                        fontSize: 10,
+                        color: '#333'
+                    },
+                    barMaxWidth: 50
+                }];
+            }
         }
     }
     
@@ -679,19 +806,23 @@ function displayResults(data, filterType) {
                     : `Mois: ${label}`;
                 let html = `<strong>${labelText}</strong><br/>`;
 
+                // Filtrer les séries _abo
                 params.forEach(p => {
-                    if (p.data == null) return;
-                    const serie = data.chart_data.series.find(s => s.year === p.seriesName);
-                    const cost = serie?.costs?.[p.dataIndex];
-                    const kwh = serie?.values?.[p.dataIndex];
+                    if (p.data == null || p.seriesName.endsWith('_abo')) return;
+                    const year = p.seriesName;
+                    const serie = data.chart_data.series.find(s => s.year === year);
+                    if (!serie) return;
+                    
+                    const idx = p.dataIndex;
+                    const kwh = serie.values?.[idx];
+                    const cost = serie.costs?.[idx];
+                    const sub = serie.subscriptions?.[idx] || 0;
+                    
                     if (displayMode === 'cost') {
-                        const costVal = (p.data != null) ? Number(p.data).toFixed(2) : (cost != null ? Number(cost).toFixed(2) : null);
-                        const kwhText = (kwh != null) ? ` • ${Number(kwh).toFixed(2)} kWh` : '';
-                        html += `${p.marker}<strong>${p.seriesName}</strong>: ${costVal} €${kwhText}<br/>`;
+                        const total = (cost || 0) + sub;
+                        html += `${p.marker}<strong>${year}</strong>: ${total.toFixed(2)} €<br/>`;
                     } else {
-                        const kwhVal = (p.data != null) ? Number(p.data).toFixed(2) : (kwh != null ? Number(kwh).toFixed(2) : null);
-                        const costText = (cost != null) ? ` • ${Number(cost).toFixed(2)} €` : '';
-                        html += `${p.marker}<strong>${p.seriesName}</strong>: ${kwhVal} kWh${costText}<br/>`;
+                        html += `${p.marker}<strong>${year}</strong>: ${(kwh || 0).toFixed(1)} kWh<br/>`;
                     }
                 });
                 return html;
@@ -699,24 +830,45 @@ function displayResults(data, filterType) {
         } : isYearTotals ? {
             trigger: 'axis',
             formatter: function(params) {
-                const param = params[0];
-                const year = data.chart_data.labels[param.dataIndex];
-                const consumption = data.chart_data.values[param.dataIndex];
-                const cost = data.chart_data.costs[param.dataIndex];
-                return `<strong>Année ${year}</strong><br/>` +
-                       `Consommation totale: <strong>${consumption.toFixed(0)} kWh</strong><br/>` +
-                       `Coût total: <strong>${cost.toFixed(2)} €</strong>`;
+                // Ignorer les séries d'abonnement
+                const param = params.find(p => p.seriesName === 'Consommation') || params[0];
+                const idx = param.dataIndex;
+                const label = data.chart_data.labels[idx];
+                const consumption = data.chart_data.values[idx];
+                const cost = data.chart_data.costs[idx];
+                const sub = data.chart_data.subscriptions ? (data.chart_data.subscriptions[idx] || 0) : 0;
+                const total = cost + sub;
+                
+                if (displayMode === 'cost') {
+                    return `<strong>Année ${label}</strong><br/>` +
+                           `Coût conso: <strong>${cost.toFixed(2)} €</strong><br/>` +
+                           `Abonnement: <strong>${sub.toFixed(2)} €</strong><br/>` +
+                           `<strong>Total: ${total.toFixed(2)} €</strong>`;
+                } else {
+                    return `<strong>Année ${label}</strong><br/>` +
+                           `<strong>${consumption.toFixed(0)} kWh</strong>`;
+                }
             }
         } : {
             trigger: 'axis',
             formatter: function(params) {
-                const param = params[0];
-                const originalLabel = data.chart_data.labels[param.dataIndex];
-                const consumption = data.chart_data.values[param.dataIndex];
-                const cost = data.chart_data.costs[param.dataIndex];
-                return `<strong>${originalLabel}</strong><br/>` +
-                       `Consommation: <strong>${consumption.toFixed(2)} kWh</strong><br/>` +
-                       `Coût: <strong>${cost.toFixed(2)} €</strong>`;
+                const param = params.find(p => p.seriesName === 'Consommation') || params[0];
+                const idx = param.dataIndex;
+                const originalLabel = data.chart_data.labels[idx];
+                const consumption = data.chart_data.values[idx];
+                const cost = data.chart_data.costs[idx];
+                const sub = data.chart_data.subscriptions ? (data.chart_data.subscriptions[idx] || 0) : 0;
+                const total = cost + sub;
+                
+                if (displayMode === 'cost') {
+                    return `<strong>${originalLabel}</strong><br/>` +
+                           `Coût conso: <strong>${cost.toFixed(2)} €</strong><br/>` +
+                           `Abonnement: <strong>${sub.toFixed(2)} €</strong><br/>` +
+                           `<strong>Total: ${total.toFixed(2)} €</strong>`;
+                } else {
+                    return `<strong>${originalLabel}</strong><br/>` +
+                           `<strong>${consumption.toFixed(2)} kWh</strong>`;
+                }
             }
         },
         dataZoom: [{
@@ -755,7 +907,9 @@ function displayResults(data, filterType) {
         },
         legend: isComparison ? {
             top: 45,
-            type: 'scroll'
+            type: 'scroll',
+            // Exclure les séries d'abonnement de la légende
+            data: data.chart_data.series.map(s => s.year)
         } : undefined,
         series: createSeries(displayMode)
     };
@@ -797,6 +951,11 @@ function displayResults(data, filterType) {
             };
             option.series = createSeries(displayMode);
             
+            // Mettre à jour la légende si comparaison (exclure les séries _abo)
+            if (isComparison) {
+                option.legend.data = data.chart_data.series.map(s => s.year);
+            }
+            
             // Mettre à jour le titre selon le type
             if (isYearTotals) {
                 option.title.text = displayMode === 'cost' 
@@ -808,10 +967,11 @@ function displayResults(data, filterType) {
                     : 'Comparaison mensuelle (kWh)';
             } else {
                 option.title.text = displayMode === 'cost' 
-                    ? (filterType === 'month' ? 'Comparaison journalière (€)' : 'Comparaison (€)')
-                    : (filterType === 'month' ? 'Comparaison journalière (kWh)' : 'Comparaison (kWh)');
+                    ? 'Consommation (€)' 
+                    : 'Consommation (kWh)';
             }
-            window.myChart.setOption(option);
+            // Utiliser notMerge pour remplacer complètement les séries
+            window.myChart.setOption(option, {notMerge: true});
         });
     }
     
