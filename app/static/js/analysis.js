@@ -99,6 +99,14 @@ analyzeBtn.addEventListener('click', () => {
         case 'range':
             filters.start_date = document.getElementById('startDate').value;
             filters.end_date = document.getElementById('endDate').value;
+            // Limiter à 15 jours
+            const start = new Date(filters.start_date);
+            const end = new Date(filters.end_date);
+            const diffDays = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
+            if (diffDays > 15) {
+                alert('❌ La période sélectionnée ne doit pas dépasser 15 jours.');
+                return;
+            }
             break;
         case 'year':
             // Plus de sélection d'année, toutes les années seront comparées
@@ -263,109 +271,198 @@ function displayResults(data, filterType) {
 
     } else if (filterType === 'range' && data.stats.data_points > 50) {
         // Pour plages longues : affichage multi-niveaux
-        xAxisConfig = {
-            type: 'category',
-            data: data.chart_data.labels,
-            name: xAxisLabel,
-            nameLocation: 'middle',
-            nameGap: 50,
-            axisLabel: {
-                interval: 0,
-                formatter: function(value, idx) {
-                    const date = new Date(value);
-                    const hour = date.getHours();
-                    const minutes = date.getMinutes();
-                    const day = date.getDate();
-                    const labels = data.chart_data.labels;
-                    const isFirst = idx === 0;
-                    let isDayChange = false;
-                    if (idx > 0) {
-                        const prevDate = new Date(labels[idx - 1]);
-                        isDayChange = prevDate.getDate() !== day && hour === 0 && minutes === 0;
-                    }
-                    let hourLabel = '';
-                    if (labels.length <= 72) {
-                        hourLabel = `{hour|${hour}}`;
-                    } else {
-                        if (hour % 6 === 0 && minutes === 0) {
-                            hourLabel = `{hour|${hour}}`;
+        // Premier axe : heures + jours + séparateurs
+        // Premier axe : heures + jours centrés + séparateurs
+        xAxisConfig = [
+            {
+                type: 'category',
+                data: data.chart_data.labels,
+                position: 'bottom',
+                axisLabel: {
+                    interval: 0,
+                    formatter: function(value, idx) {
+                        const date = new Date(value);
+                        const hour = date.getHours();
+                        const minute = date.getMinutes();
+                        const day = date.getDate();
+                        
+                        const labels = data.chart_data.labels;
+                        const isHourMark = minute === 0;
+                        
+                        // Affichage de l'heure (uniquement si minutes === 0)
+                        let hourLabel = '';
+                        if (isHourMark) {
+                            if (labels.length <= 72) {
+                                hourLabel = `{hour|${hour}}`;
+                            } else {
+                                if (hour % 6 === 0) {
+                                    hourLabel = `{hour|${hour}}`;
+                                }
+                            }
                         }
-                    }
-                    let dayLabel = '';
-                    if (labels.length > 24) {
-                        if (isDayChange || (isFirst && hour === 0 && minutes === 0)) {
-                            dayLabel = `{separator|│} {day|${day}}`;
+                        
+                        // Séparateur à minuit
+                        let separator = '';
+                        if (labels.length > 24 && hour === 0 && isHourMark) {
+                            separator = `{separator|│}`;
                         }
-                    }
-                    if (hourLabel && dayLabel) {
-                        return `${hourLabel}\n${dayLabel}`;
-                    } else if (hourLabel) {
-                        return hourLabel;
-                    }
-                    return '';
-                },
-                rich: {
-                    hour: { fontSize: 10, color: '#666', fontWeight: 'normal' },
-                    day: { fontSize: 11, color: '#333', fontWeight: 'bold', padding: [4, 0, 0, 0] },
-                    separator: { fontSize: 12, color: '#999', fontWeight: 'normal', padding: [0, 0, 0, 2] }
-                },
-                rotate: 0
-            },
-            splitLine: {
-                show: true,
-                lineStyle: { color: '#e0e0e0', type: 'solid' }
-            }
-        };
-
-        // Ajout d'un markLine pour afficher mois/année centré
-        const markLineData = [];
-        const labels = data.chart_data.labels;
-        let currentMonth = null;
-        let currentYear = null;
-        let monthStart = 0;
-        const monthNames = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 'juil', 'août', 'sep', 'oct', 'nov', 'déc'];
-        labels.forEach((label, idx) => {
-            const date = new Date(label);
-            const month = date.getMonth();
-            const year = date.getFullYear();
-            if (currentMonth !== null && (month !== currentMonth || year !== currentYear || idx === labels.length - 1)) {
-                const monthEnd = idx === labels.length - 1 ? idx : idx - 1;
-                const midPoint = Math.floor((monthStart + monthEnd) / 2);
-                markLineData.push({
-                    xAxis: midPoint,
-                    label: {
-                        formatter: `${monthNames[currentMonth]} ${currentYear}`,
-                        position: 'insideEndBottom',
-                        fontSize: 10,
-                        color: '#666',
-                        backgroundColor: 'rgba(255, 255, 255, 0.9)',
-                        padding: [2, 4],
-                        borderRadius: 2,
-                        offset: [0, 10]
+                        
+                        // Assemblage avec séparateur avant l'heure
+                        if (separator && hourLabel) {
+                            return `${separator}\n${hourLabel}`;
+                        } else if (hourLabel) {
+                            return hourLabel;
+                        }
+                        
+                        return '';
                     },
-                    lineStyle: { opacity: 0 }
-                });
-                monthStart = idx;
-            }
-            currentMonth = month;
-            currentYear = year;
-        });
-        // Ajout du markLine à la série principale
-        // On patch la première série si elle existe
-        const oldCreateSeries = createSeries;
-        createSeries = function(mode) {
-            const seriesArr = oldCreateSeries(mode);
-            if (seriesArr && seriesArr.length > 0) {
-                if (!seriesArr[0].markLine) {
-                    seriesArr[0].markLine = {
-                        symbol: 'none',
-                        data: markLineData,
-                        animation: false
-                    };
+                    rich: {
+                        hour: { 
+                            fontSize: 10, 
+                            color: '#666', 
+                            fontWeight: 'normal'
+                        },
+                        separator: {
+                            fontSize: 12,
+                            color: '#999',
+                            fontWeight: 'normal'
+                        }
+                    },
+                    rotate: 0
+                },
+                splitLine: {
+                    show: true,
+                    lineStyle: {
+                        color: '#e0e0e0',
+                        type: 'solid'
+                    }
+                }
+            },
+            // Deuxième axe : jours centrés
+            {
+                type: 'category',
+                data: data.chart_data.labels,
+                position: 'bottom',
+                offset: 20,
+                axisLine: { show: false },
+                axisTick: { show: false },
+                splitLine: { show: false },
+                axisLabel: {
+                    interval: function(idx, value) {
+                        const labels = data.chart_data.labels;
+                        const date = new Date(value);
+                        const day = date.getDate();
+                        
+                        // Trouver le début et la fin du jour
+                        let dayStart = idx;
+                        let dayEnd = idx;
+                        
+                        // Chercher le début du jour
+                        for (let i = idx; i >= 0; i--) {
+                            const d = new Date(labels[i]);
+                            if (d.getDate() === day) {
+                                dayStart = i;
+                            } else {
+                                break;
+                            }
+                        }
+                        
+                        // Chercher la fin du jour
+                        for (let i = idx; i < labels.length; i++) {
+                            const d = new Date(labels[i]);
+                            if (d.getDate() === day) {
+                                dayEnd = i;
+                            } else {
+                                break;
+                            }
+                        }
+                        
+                        // Afficher uniquement au milieu du jour
+                        const midPoint = Math.floor((dayStart + dayEnd) / 2);
+                        return idx === midPoint && labels.length > 24;
+                    },
+                    formatter: function(value) {
+                        const date = new Date(value);
+                        const day = date.getDate();
+                        
+                        return `{day|${day}}`;
+                    },
+                    rich: {
+                        day: {
+                            fontSize: 11,
+                            color: '#333',
+                            fontWeight: 'bold',
+                            align: 'center'
+                        }
+                    }
+                }
+            },
+            // Troisième axe : mois + année centrés
+            {
+                type: 'category',
+                data: data.chart_data.labels,
+                position: 'bottom',
+                offset: 35,
+                axisLine: { show: false },
+                axisTick: { show: false },
+                splitLine: { show: false },
+                axisLabel: {
+                    interval: function(idx, value) {
+                        const labels = data.chart_data.labels;
+                        const date = new Date(value);
+                        const month = date.getMonth();
+                        const year = date.getFullYear();
+                        
+                        // Trouver le début et la fin du mois
+                        let monthStart = idx;
+                        let monthEnd = idx;
+                        
+                        // Chercher le début du mois
+                        for (let i = idx; i >= 0; i--) {
+                            const d = new Date(labels[i]);
+                            if (d.getMonth() === month && d.getFullYear() === year) {
+                                monthStart = i;
+                            } else {
+                                break;
+                            }
+                        }
+                        
+                        // Chercher la fin du mois
+                        for (let i = idx; i < labels.length; i++) {
+                            const d = new Date(labels[i]);
+                            if (d.getMonth() === month && d.getFullYear() === year) {
+                                monthEnd = i;
+                            } else {
+                                break;
+                            }
+                        }
+                        
+                        // Afficher uniquement au milieu du mois
+                        const midPoint = Math.floor((monthStart + monthEnd) / 2);
+                        return idx === midPoint;
+                    },
+                    formatter: function(value) {
+                        const date = new Date(value);
+                        const month = date.getMonth();
+                        const year = date.getFullYear();
+                        
+                        const monthNames = ['jan', 'fév', 'mar', 'avr', 'mai', 'juin', 
+                                        'juil', 'août', 'sep', 'oct', 'nov', 'déc'];
+                        
+                        return `{month|${monthNames[month]} ${year}}`;
+                    },
+                    rich: {
+                        month: {
+                            fontSize: 10,
+                            color: '#666',
+                            align: 'center'
+                        }
+                    }
                 }
             }
-            return seriesArr;
-        };
+        ];
+
+
 
 
     } else {
