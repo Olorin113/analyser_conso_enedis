@@ -916,7 +916,21 @@ function displayResults(data, filterType) {
     
     // Appliquer la configuration (notMerge pour remplacer complètement l'ancienne config)
     window.myChart.setOption(option, {notMerge: true});
-    
+
+    // Synchroniser les séries _abo avec la légende en mode comparaison
+    if (isComparison) {
+        window.myChart.off('legendselectchanged');
+        window.myChart.on('legendselectchanged', function(params) {
+            const yearName = params.name;
+            const aboName = yearName + '_abo';
+            const isSelected = params.selected[yearName];
+            window.myChart.dispatchAction({
+                type: isSelected ? 'legendSelect' : 'legendUnSelect',
+                name: aboName
+            });
+        });
+    }
+
     // Gérer le changement du toggle switch (si comparaison ou totaux annuels)
     const toggle = document.getElementById('displayModeToggle');
     if (toggle) {
