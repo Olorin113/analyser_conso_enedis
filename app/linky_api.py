@@ -417,37 +417,39 @@ class LinkyScheduler:
             if contract:
                 consumption_kwh = float(consumption_wh) / 1000
                 cost = cls._db._calculate_cost(dt, consumption_kwh, contract)
-                tarif_heures_data.append((dt_iso, consumption_kwh, cost, contract.get('id', 0)))
+                subscription_monthly = contract.get('subscription_price', 0) or 0
+                subscription_hourly = subscription_monthly / 730.0
+                tarif_heures_data.append((dt_iso, consumption_kwh, cost, subscription_hourly, contract.get('id', 0)))
                 affected_dates.add(dt_iso[:10])
                 affected_months.add(dt_iso[:7])
 
         if tarif_heures_data:
             cursor.executemany('''
-                INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro)
-                VALUES (?, ?, ?)
-            ''', [(d[0], d[1], d[2]) for d in tarif_heures_data])
+                INSERT OR REPLACE INTO tarif_heures (datetime, consumption_kwh, cost_euro, subscription_euro, contract_id)
+                VALUES (?, ?, ?, ?, ?)
+            ''', tarif_heures_data)
 
         for date_str in affected_dates:
             cursor.execute('''
-                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0), COALESCE(SUM(subscription_euro), 0)
                 FROM tarif_heures WHERE date(datetime) = ?
             ''', (date_str,))
             day_sum = cursor.fetchone()
             cursor.execute('''
-                INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro)
-                VALUES (?, ?, ?)
-            ''', (date_str, day_sum[0], day_sum[1]))
+                INSERT OR REPLACE INTO tarif_jour (date, consumption_kwh, cost_euro, subscription_euro)
+                VALUES (?, ?, ?, ?)
+            ''', (date_str, day_sum[0], day_sum[1], day_sum[2]))
 
         for year_month in affected_months:
             cursor.execute('''
-                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0)
+                SELECT COALESCE(SUM(consumption_kwh), 0), COALESCE(SUM(cost_euro), 0), COALESCE(SUM(subscription_euro), 0)
                 FROM tarif_jour WHERE strftime('%Y-%m', date) = ?
             ''', (year_month,))
             month_sum = cursor.fetchone()
             cursor.execute('''
-                INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro)
-                VALUES (?, ?, ?)
-            ''', (year_month, month_sum[0], month_sum[1]))
+                INSERT OR REPLACE INTO tarif_mois (year_month, consumption_kwh, cost_euro, subscription_euro)
+                VALUES (?, ?, ?, ?)
+            ''', (year_month, month_sum[0], month_sum[1], month_sum[2]))
 
         conn.commit()
         conn.close()
