@@ -302,12 +302,6 @@ def analyze():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-if __name__ == '__main__':
-    # Démarrer le scheduler pour récupération automatique à minuit
-    LinkyScheduler.start(db)
-    app.run(host='0.0.0.0', port=5000, debug=False)
-
-
 @app.route('/analysis')
 def analysis_page():
     """Page d'analyse avancée avec filtres"""
@@ -509,8 +503,9 @@ def get_filtered_data():
                     query = '''
                         SELECT 
                             CAST(substr(year_month, 6, 2) AS INTEGER) as month,
-                            SUM(consumption_kwh) as total_consumption,
-                            SUM(cost_euro) as total_cost
+                            COALESCE(SUM(consumption_kwh), 0) as total_consumption,
+                            COALESCE(SUM(cost_euro), 0) as total_cost,
+                            COALESCE(SUM(subscription_euro), 0) as total_subscription
                         FROM tarif_mois
                         WHERE substr(year_month, 1, 4) = ?
                         GROUP BY month
@@ -522,15 +517,18 @@ def get_filtered_data():
                         # Créer un tableau de 12 mois (avec None pour les mois manquants)
                         values_by_month = [None] * 12
                         costs_by_month = [None] * 12
-                        
+                        subs_by_month = [None] * 12
+
                         for _, row in df_year.iterrows():
                             month_idx = int(row['month']) - 1
                             values_by_month[month_idx] = row['total_consumption']
                             costs_by_month[month_idx] = row['total_cost']
-                        
+                            subs_by_month[month_idx] = row.get('total_subscription', 0)
+
                         all_years_data[year] = {
                             'values': values_by_month,
-                            'costs': costs_by_month
+                            'costs': costs_by_month,
+                            'subscriptions': subs_by_month
                         }
                 
                 # Préparer les données pour le graphique multi-séries
@@ -547,12 +545,14 @@ def get_filtered_data():
                     chart_data['series'].append({
                         'year': year,
                         'values': data['values'],
-                        'costs': data['costs']
+                        'costs': data['costs'],
+                        'subscriptions': data.get('subscriptions', [None] * 12)
                     })
-                
+
                 # Stats globales
                 total_consumption = sum([sum([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
                 total_cost = sum([sum([c for c in data['costs'] if c is not None]) for data in all_years_data.values()])
+                total_subscription = sum([sum([s for s in data.get('subscriptions', []) if s is not None]) for data in all_years_data.values()])
                 data_points = sum([len([v for v in data['values'] if v is not None]) for data in all_years_data.values()])
             else:
                 # Mode totaux annuels (code existant)
@@ -798,9 +798,15 @@ def linky_fetch():
             'skipped': skipped,
             'total_fetched': len(consumption_data)
         })
-    
+
     except Exception as e:
         return jsonify({
             'success': False,
             'error': str(e)
         }), 500
+
+
+if __name__ == '__main__':
+    # Démarrer le scheduler pour récupération automatique à minuit
+    LinkyScheduler.start(db)
+    app.run(host='0.0.0.0', port=5000, debug=False)
