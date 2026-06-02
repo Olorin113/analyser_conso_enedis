@@ -266,42 +266,57 @@ function createTariffElement(contractId, tariffId, data = null) {
         price_hp: 0.2228,
         price_hc: 0.1615,
         subscription_annual: 149.28, // 12.44 * 12
+        subscription_ref: 0,
         hc_periods: []
     };
+    const subRefAnnual = ((defaultData.subscription_ref || 0) * 12).toFixed(2);
     
     // Sous-titre : Tarif - date_début/date_fin
     const subtitle = `Tarif - ${defaultData.start_date} / ${defaultData.end_date}`;
     
+    const hasHPHC = defaultData.has_hphc;
     tariffDiv.innerHTML = `
         <div class="tariff-header">
             <strong class="tariff-subtitle">${subtitle}</strong>
             <button class="remove-tariff-btn" onclick="removeTariff(${contractId}, ${tariffId})">🗑️ Supprimer ce tarif</button>
         </div>
-        
+
         ${createDateRangePicker(defaultData.start_date, defaultData.end_date).outerHTML}
-        
+
         <div class="form-row">
             <div class="form-group">
-                <label>Abonnement annuel (€)</label>
-                <input type="number" class="tariff-subscription" step="0.01" value="${defaultData.subscription_annual}">
-            </div>
-            <div class="form-group">
                 <label>
-                    <input type="checkbox" class="tariff-hphc" ${defaultData.has_hphc ? 'checked' : ''}>
-                    HP/HC (Heures Pleines / Heures Creuses)
+                    <input type="checkbox" class="tariff-hphc" ${hasHPHC ? 'checked' : ''}>
+                    Contrat effectif : HP/HC (Heures Pleines / Heures Creuses)
                 </label>
             </div>
         </div>
-        
-        <div class="tariff-pricing">
-            <div class="normal-pricing ${defaultData.has_hphc ? 'hidden' : ''}">
+
+        <div class="tariff-pricing" style="display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;">
+            <!-- Section Tarif Base -->
+            <div class="pricing-section" style="flex: 1; min-width: 220px; border: 1px solid #ddd; border-radius: 6px; padding: 10px;">
+                <h5 class="normal-pricing-label" style="margin: 0 0 8px 0; color: ${hasHPHC ? '#888' : '#2c3e50'};">
+                    ${hasHPHC ? '📊 Tarif Base <em style="font-weight:normal;font-size:0.8em;">(comparaison)</em>' : '📊 Tarif Base <em style="font-weight:normal;font-size:0.8em;">(effectif)</em>'}
+                </h5>
                 <div class="form-group">
                     <label>Prix du kWh (€)</label>
                     <input type="number" class="tariff-price-normal" step="0.0001" value="${defaultData.price_normal}">
                 </div>
+                <div class="form-group base-subscription-group" style="${hasHPHC ? '' : 'display:none;'}">
+                    <label>Abonnement annuel (€) <small style="color:#888;">— référence comparaison</small></label>
+                    <input type="number" class="tariff-subscription-ref" step="0.01" value="${subRefAnnual}">
+                </div>
+                <div class="form-group base-actual-subscription-group" style="${hasHPHC ? 'display:none;' : ''}">
+                    <label>Abonnement annuel (€)</label>
+                    <input type="number" class="tariff-subscription" step="0.01" value="${defaultData.subscription_annual}">
+                </div>
             </div>
-            
-            <div class="hphc-pricing ${!defaultData.has_hphc ? 'hidden' : ''}">
+
+            <!-- Section Tarif HC/HP -->
+            <div class="pricing-section" style="flex: 2; min-width: 300px; border: 1px solid #ddd; border-radius: 6px; padding: 10px;">
+                <h5 class="hphc-pricing-label" style="margin: 0 0 8px 0; color: ${hasHPHC ? '#2c3e50' : '#888'};">
+                    ${hasHPHC ? '⚡ Tarif HC/HP <em style="font-weight:normal;font-size:0.8em;">(effectif)</em>' : '⚡ Tarif HC/HP <em style="font-weight:normal;font-size:0.8em;">(comparaison)</em>'}
+                </h5>
                 <div class="form-row">
                     <div class="form-group">
                         <label>Prix HP (€/kWh)</label>
@@ -312,11 +327,18 @@ function createTariffElement(contractId, tariffId, data = null) {
                         <input type="number" class="tariff-price-hc" step="0.0001" value="${defaultData.price_hc}">
                     </div>
                 </div>
-                
                 <div class="hc-periods">
                     <h4>Périodes Heures Creuses</h4>
                     <div class="hc-periods-list"></div>
                     <button class="add-period-btn" onclick="addHCPeriod(${contractId}, ${tariffId})">➕ Ajouter une période HC</button>
+                </div>
+                <div class="form-group hphc-subscription-group" style="${hasHPHC ? 'display:none;' : ''}">
+                    <label>Abonnement annuel (€) <small style="color:#888;">— référence comparaison</small></label>
+                    <input type="number" class="tariff-subscription-ref" step="0.01" value="${subRefAnnual}">
+                </div>
+                <div class="form-group hphc-actual-subscription-group" style="${hasHPHC ? '' : 'display:none;'}">
+                    <label>Abonnement annuel (€)</label>
+                    <input type="number" class="tariff-subscription" step="0.01" value="${defaultData.subscription_annual}">
                 </div>
             </div>
         </div>
@@ -333,16 +355,25 @@ function createTariffElement(contractId, tariffId, data = null) {
     // Event listeners
     const hphcCheckbox = tariffDiv.querySelector('.tariff-hphc');
     hphcCheckbox.addEventListener('change', (e) => {
-        const normalPricing = tariffDiv.querySelector('.normal-pricing');
-        const hphcPricing = tariffDiv.querySelector('.hphc-pricing');
-        
-        if (e.target.checked) {
-            normalPricing.classList.add('hidden');
-            hphcPricing.classList.remove('hidden');
-        } else {
-            normalPricing.classList.remove('hidden');
-            hphcPricing.classList.add('hidden');
-        }
+        const isHPHC = e.target.checked;
+        const normalLabel = tariffDiv.querySelector('.normal-pricing-label');
+        const hphcLabel = tariffDiv.querySelector('.hphc-pricing-label');
+
+        // Mettre à jour les labels
+        normalLabel.innerHTML = isHPHC
+            ? '📊 Tarif Base <em style="font-weight:normal;font-size:0.8em;">(comparaison)</em>'
+            : '📊 Tarif Base <em style="font-weight:normal;font-size:0.8em;">(effectif)</em>';
+        normalLabel.style.color = isHPHC ? '#888' : '#2c3e50';
+        hphcLabel.innerHTML = isHPHC
+            ? '⚡ Tarif HC/HP <em style="font-weight:normal;font-size:0.8em;">(effectif)</em>'
+            : '⚡ Tarif HC/HP <em style="font-weight:normal;font-size:0.8em;">(comparaison)</em>';
+        hphcLabel.style.color = isHPHC ? '#2c3e50' : '#888';
+
+        // Déplacer le champ abonnement effectif et le champ référence
+        tariffDiv.querySelector('.base-subscription-group').style.display = isHPHC ? '' : 'none';
+        tariffDiv.querySelector('.base-actual-subscription-group').style.display = isHPHC ? 'none' : '';
+        tariffDiv.querySelector('.hphc-subscription-group').style.display = isHPHC ? 'none' : '';
+        tariffDiv.querySelector('.hphc-actual-subscription-group').style.display = isHPHC ? '' : 'none';
     });
     
     // Mettre à jour le sous-titre quand les dates changent
@@ -518,28 +549,30 @@ if (saveConfigBtn) {
             tariffElements.forEach((tariffEl, tariffIdx) => {
                 const hasHPHC = tariffEl.querySelector('.tariff-hphc').checked;
                 
+                const subInput = tariffEl.querySelector('.tariff-subscription');
+                const subRefInput = tariffEl.querySelector('.tariff-subscription-ref');
                 const tariff = {
                     provider: provider,
                     start_date: tariffEl.querySelector('.tariff-start-date').value,
                     end_date: tariffEl.querySelector('.tariff-end-date').value,
                     has_hphc: hasHPHC,
-                    price_normal: parseFloat(tariffEl.querySelector('.tariff-price-normal').value),
-                    price_hp: parseFloat(tariffEl.querySelector('.tariff-price-hp').value),
-                    price_hc: parseFloat(tariffEl.querySelector('.tariff-price-hc').value),
-                    subscription_price: parseFloat(tariffEl.querySelector('.tariff-subscription').value) / 12,
+                    price_normal: parseFloat(tariffEl.querySelector('.tariff-price-normal').value) || 0,
+                    price_hp: parseFloat(tariffEl.querySelector('.tariff-price-hp').value) || 0,
+                    price_hc: parseFloat(tariffEl.querySelector('.tariff-price-hc').value) || 0,
+                    subscription_price: subInput ? parseFloat(subInput.value) / 12 : 0,
+                    subscription_ref: subRefInput ? parseFloat(subRefInput.value) / 12 : 0,
                     hc_periods: [],
                     element: tariffEl
                 };
-                
-                if (hasHPHC) {
-                    const hcPeriodElements = tariffEl.querySelectorAll('.hc-period-item');
-                    hcPeriodElements.forEach(periodEl => {
-                        tariff.hc_periods.push({
-                            start: periodEl.querySelector('.hc-start').value,
-                            end: periodEl.querySelector('.hc-end').value
-                        });
+
+                // Toujours collecter les périodes HC (utilisées comme référence pour BASE)
+                const hcPeriodElements = tariffEl.querySelectorAll('.hc-period-item');
+                hcPeriodElements.forEach(periodEl => {
+                    tariff.hc_periods.push({
+                        start: periodEl.querySelector('.hc-start').value,
+                        end: periodEl.querySelector('.hc-end').value
                     });
-                }
+                });
                 
                 flattenedContracts.push(tariff);
             });

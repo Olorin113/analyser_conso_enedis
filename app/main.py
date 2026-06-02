@@ -609,6 +609,20 @@ def get_filtered_data():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/hphc')
+def hphc():
+    """Page statistiques Heures Creuses / Heures Pleines"""
+    return render_template('hphc.html')
+
+@app.route('/api/hphc_stats', methods=['GET'])
+def api_hphc_stats():
+    """Retourne les statistiques comparaison tarifaire par mois ou par année"""
+    granularity = request.args.get('granularity', 'month')
+    if granularity not in ('month', 'year'):
+        granularity = 'month'
+    stats = db.get_comparison_stats(granularity)
+    return jsonify({'success': True, 'stats': stats, 'has_data': len(stats) > 0})
+
 @app.route('/api/stats')
 def get_stats():
     """Obtenir les statistiques globales"""

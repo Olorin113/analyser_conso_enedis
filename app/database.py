@@ -123,7 +123,13 @@ class Database:
             cursor.execute('ALTER TABLE tarif_mois ADD COLUMN subscription_euro REAL DEFAULT 0')
         except:
             pass
-        
+
+        # Migration: ajouter subscription_ref aux contrats pour comparaison tarifaire
+        try:
+            cursor.execute('ALTER TABLE contracts ADD COLUMN subscription_ref REAL DEFAULT 0')
+        except:
+            pass
+
         conn.commit()
         conn.close()
     
@@ -375,10 +381,10 @@ class Database:
         # Insérer les nouveaux
         for contract in contracts:
             cursor.execute('''
-                INSERT INTO contracts 
-                (provider, start_date, end_date, has_hphc, 
-                 price_normal, price_hp, price_hc, subscription_price, hc_periods)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO contracts
+                (provider, start_date, end_date, has_hphc,
+                 price_normal, price_hp, price_hc, subscription_price, hc_periods, subscription_ref)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 contract['provider'],
                 contract['start_date'],
@@ -388,7 +394,8 @@ class Database:
                 contract.get('price_hp', 0),
                 contract.get('price_hc', 0),
                 contract.get('subscription_price', 0),
-                json.dumps(contract.get('hc_periods', []))
+                json.dumps(contract.get('hc_periods', [])),
+                contract.get('subscription_ref', 0),
             ))
         
         conn.commit()
@@ -450,7 +457,8 @@ class Database:
                 'price_hp': row[6],
                 'price_hc': row[7],
                 'subscription_price': row[8],
-                'hc_periods': json.loads(row[9]) if row[9] else []
+                'hc_periods': json.loads(row[9]) if row[9] else [],
+                'subscription_ref': row[11] if len(row) > 11 else 0,
             })
         
         return contracts
@@ -565,28 +573,185 @@ class Database:
                 return contract
         return None
     
+    def get_comparison_stats(self, granularity='month'):
+        """Stats comparaison tarif effectif vs tarif de référence, tous contrats confondus"""
+        contracts = self.load_contracts()
+        if not contracts:
+            return []
+
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        period_stats = {}
+
+        for contract in contracts:
+            has_hphc = contract.get('has_hphc', False)
+            price_normal = contract.get('price_normal') or 0
+            price_hp = contract.get('price_hp') or 0
+            price_hc = contract.get('price_hc') or 0
+            subscription_price = contract.get('subscription_price') or 0
+            subscription_ref = contract.get('subscription_ref') or 0
+
+            cursor.execute('''
+                SELECT datetime, consumption_kwh
+                FROM measurements
+                WHERE date(datetime) >= ? AND date(datetime) <= ?
+                AND CAST(strftime('%M', datetime) AS INTEGER) = 0
+                ORDER BY datetime
+            ''', (contract['start_date'], contract['end_date']))
+
+            for dt_str, consumption_wh in cursor.fetchall():
+                dt = datetime.fromisoformat(dt_str)
+                consumption_kwh = float(consumption_wh) / 1000
+                period = dt_str[:4] if granularity == 'year' else dt_str[:7]
+
+                if period not in period_stats:
+                    period_stats[period] = {
+                        'period': period,
+                        'contract_type': 'hphc' if has_hphc else 'base',
+                        'consumption_hp_kwh': 0.0,
+                        'consumption_hc_kwh': 0.0,
+                        'total_kwh': 0.0,
+                        'cost_actual_conso': 0.0,
+                        'cost_ref_conso': 0.0,
+                        'abo_actual_euro': 0.0,
+                        'abo_ref_euro': 0.0,
+                    }
+
+                period_stats[period]['total_kwh'] += consumption_kwh
+                is_hc = self._is_hc(dt, contract)
+
+                if has_hphc:
+                    # Tarif effectif = HC/HP
+                    if is_hc:
+                        period_stats[period]['consumption_hc_kwh'] += consumption_kwh
+                        period_stats[period]['cost_actual_conso'] += consumption_kwh * price_hc
+                    else:
+                        period_stats[period]['consumption_hp_kwh'] += consumption_kwh
+                        period_stats[period]['cost_actual_conso'] += consumption_kwh * price_hp
+                    # Référence = tarif base
+                    period_stats[period]['cost_ref_conso'] += consumption_kwh * price_normal
+                else:
+                    # Tarif effectif = base
+                    period_stats[period]['cost_actual_conso'] += consumption_kwh * price_normal
+                    # Référence = HC/HP (hc_periods stockés dans le contrat comme référence)
+                    if is_hc:
+                        period_stats[period]['consumption_hc_kwh'] += consumption_kwh
+                        period_stats[period]['cost_ref_conso'] += consumption_kwh * price_hc
+                    else:
+                        period_stats[period]['consumption_hp_kwh'] += consumption_kwh
+                        period_stats[period]['cost_ref_conso'] += consumption_kwh * price_hp
+
+                period_stats[period]['abo_actual_euro'] += subscription_price / 730.0
+                period_stats[period]['abo_ref_euro'] += subscription_ref / 730.0
+
+        conn.close()
+
+        result = sorted(period_stats.values(), key=lambda x: x['period'])
+        for row in result:
+            total_kwh = row['total_kwh']
+            row['total_kwh'] = round(total_kwh, 2)
+            row['consumption_hp_kwh'] = round(row['consumption_hp_kwh'], 2)
+            row['consumption_hc_kwh'] = round(row['consumption_hc_kwh'], 2)
+            row['pct_hc'] = round(row['consumption_hc_kwh'] / total_kwh * 100, 1) if total_kwh > 0 else 0
+            row['abo_actual_euro'] = round(row['abo_actual_euro'], 2)
+            row['abo_ref_euro'] = round(row['abo_ref_euro'], 2)
+            row['cost_actual_euro'] = round(row['cost_actual_conso'] + row['abo_actual_euro'], 2)
+            row['cost_ref_euro'] = round(row['cost_ref_conso'] + row['abo_ref_euro'], 2)
+            row['economy_euro'] = round(row['cost_ref_euro'] - row['cost_actual_euro'], 2)
+            del row['cost_actual_conso']
+            del row['cost_ref_conso']
+
+        return result
+
+    def _is_hc(self, dt, contract):
+        """Retourne True si l'heure dt est en heure creuse pour ce contrat HC/HP"""
+        current_time = dt.time() if hasattr(dt, 'time') else datetime.fromisoformat(dt).time()
+        for period in contract.get('hc_periods', []):
+            start = datetime.strptime(period['start'], '%H:%M').time()
+            end = datetime.strptime(period['end'], '%H:%M').time()
+            if start < end:
+                if start <= current_time < end:
+                    return True
+            else:
+                # période traversant minuit (ex: 22:00-06:00)
+                if current_time >= start or current_time < end:
+                    return True
+        return False
+
     def _calculate_cost(self, dt, consumption_kwh, contract):
         """Calculer le coût pour une mesure avec un contrat"""
         if not contract:
             return 0.0
-        
+
         if contract['has_hphc']:
-            # Heures creuses : vérifier les périodes HC
-            hour = dt.hour if hasattr(dt, 'hour') else int(dt[11:13])
-            is_hc = False
-            for period in contract.get('hc_periods', []):
-                if '-' in period:
-                    start_h, end_h = period.split('-')
-                    start = int(start_h.split(':')[0])
-                    end = int(end_h.split(':')[0])
-                    if start <= hour < end or (end < start and (hour >= start or hour < end)):
-                        is_hc = True
-                        break
-            price = contract['price_hc'] if is_hc else contract['price_hp']
+            price = contract['price_hc'] if self._is_hc(dt, contract) else contract['price_hp']
         else:
             price = contract['price_normal']
-        
+
         return consumption_kwh * (price or 0.0)
+
+    def get_hphc_stats(self, granularity='month'):
+        """Calculer les statistiques HC/HP à la volée depuis measurements + contracts"""
+        contracts = self.load_contracts()
+        hphc_contracts = [c for c in contracts if c.get('has_hphc')]
+
+        if not hphc_contracts:
+            return []
+
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        period_stats = {}
+
+        for contract in hphc_contracts:
+            price_hp = contract.get('price_hp') or 0
+            price_hc = contract.get('price_hc') or 0
+
+            cursor.execute('''
+                SELECT datetime, consumption_kwh
+                FROM measurements
+                WHERE date(datetime) >= ? AND date(datetime) <= ?
+                AND CAST(strftime('%M', datetime) AS INTEGER) = 0
+                ORDER BY datetime
+            ''', (contract['start_date'], contract['end_date']))
+
+            for dt_str, consumption_wh in cursor.fetchall():
+                dt = datetime.fromisoformat(dt_str)
+                consumption_kwh = float(consumption_wh) / 1000
+
+                period = dt_str[:4] if granularity == 'year' else dt_str[:7]
+
+                if period not in period_stats:
+                    period_stats[period] = {
+                        'period': period,
+                        'consumption_hp_kwh': 0.0,
+                        'consumption_hc_kwh': 0.0,
+                        'cost_hp_euro': 0.0,
+                        'cost_hc_euro': 0.0,
+                    }
+
+                if self._is_hc(dt, contract):
+                    period_stats[period]['consumption_hc_kwh'] += consumption_kwh
+                    period_stats[period]['cost_hc_euro'] += consumption_kwh * price_hc
+                else:
+                    period_stats[period]['consumption_hp_kwh'] += consumption_kwh
+                    period_stats[period]['cost_hp_euro'] += consumption_kwh * price_hp
+
+        conn.close()
+
+        result = sorted(period_stats.values(), key=lambda x: x['period'])
+        for row in result:
+            total_kwh = row['consumption_hp_kwh'] + row['consumption_hc_kwh']
+            row['total_kwh'] = round(total_kwh, 2)
+            row['total_cost_euro'] = round(row['cost_hp_euro'] + row['cost_hc_euro'], 2)
+            row['pct_hc'] = round(row['consumption_hc_kwh'] / total_kwh * 100, 1) if total_kwh > 0 else 0
+            row['consumption_hp_kwh'] = round(row['consumption_hp_kwh'], 2)
+            row['consumption_hc_kwh'] = round(row['consumption_hc_kwh'], 2)
+            row['cost_hp_euro'] = round(row['cost_hp_euro'], 2)
+            row['cost_hc_euro'] = round(row['cost_hc_euro'], 2)
+
+        return result
     
     def _update_tarifs_for_measurement(self, cursor, dt, consumption_kwh, contracts):
         """Mettre à jour les tables de tarifs pour une mesure"""
