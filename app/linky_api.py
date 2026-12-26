@@ -86,15 +86,15 @@ class LinkyAPI:
         return tokens is not None and 'token' in tokens
 
     def _call_api(self, endpoint, start, end, use_rate_limit=True):
-        """Appel au proxy conso.boris.sh avec le token Bearer"""
+        """Appel au proxy conso.boris.sh avec le token Bearer (API Mesure synchrone V2 depuis la migration du 26/11/2026)"""
         if use_rate_limit:
             self._wait_for_rate_limit()
 
         url = f"{self.BASE_URL}{endpoint}"
         params = {
-            'prm': self.prm,
-            'start': start,
-            'end': end,
+            'pointId': self.prm,
+            'dateDebut': start,
+            'dateFin': end,
         }
         headers = {
             'Authorization': f'Bearer {self.token}',
@@ -114,6 +114,8 @@ class LinkyAPI:
             raise Exception("Token invalide ou expiré (401)")
         if response.status_code == 403:
             raise Exception("Accès refusé (403) - vérifiez le PRM et les droits du token")
+        if response.status_code == 404:
+            raise Exception(f"Erreur API: HTTP 404 - {response.text[:200]}")
         if response.status_code == 429:
             raise Exception("Trop de requêtes (429) - rate limit atteint")
         if response.status_code != 200:
@@ -121,32 +123,39 @@ class LinkyAPI:
 
         data = response.json()
 
-        # conso.boris.sh retourne {"meter_reading": {"interval_reading": [...]}}
+        # API Mesure synchrone V2: {"grandeur": [{"points": [{"v": ..., "d": ...}, ...]}]}
+        grandeurs = data.get('grandeur')
+        if grandeurs:
+            points = grandeurs[0].get('points', [])
+            interval_reading = [{'date': p['d'], 'value': p['v']} for p in points]
+            return {'interval_reading': interval_reading}
+
+        # Ancien format conso.boris.sh (avant migration), conservé par sécurité
         if 'meter_reading' in data and 'interval_reading' in data['meter_reading']:
             return {'interval_reading': data['meter_reading']['interval_reading']}
-
-        # Certaines versions retournent interval_reading directement
         if 'interval_reading' in data:
             return data
 
         return None
 
     # ============== Méthodes principales ==============
+    # Endpoints migrés vers l'API Mesure synchrone V2 d'Enedis (migration du 26/11/2026)
+    # https://conso.boris.sh/migration-2026
 
     def get_daily_consumption(self, start, end):
-        return self._call_api('/api/daily_consumption', start, end)
+        return self._call_api('/api/consommation_quotidienne', start, end)
 
     def get_load_curve(self, start, end):
-        return self._call_api('/api/consumption_load_curve', start, end)
+        return self._call_api('/api/courbe_de_charge_consommation', start, end)
 
     def get_max_power(self, start, end):
-        return self._call_api('/api/daily_consumption_max_power', start, end)
+        return self._call_api('/api/puissance_conso_max_quotidienne', start, end)
 
     def get_daily_production(self, start, end):
-        return self._call_api('/api/daily_production', start, end)
+        return self._call_api('/api/production_quotidienne', start, end)
 
     def get_production_load_curve(self, start, end):
-        return self._call_api('/api/production_load_curve', start, end)
+        return self._call_api('/api/courbe_de_charge_production', start, end)
 
     # ============== Méthodes utilitaires ==============
 
